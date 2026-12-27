@@ -3,6 +3,8 @@
 
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -590,6 +592,33 @@ class TierTest(HomeFixture):
         self.assertEqual(decide(self.role_call("opus")), "deny")
         self.assertIn("model left out (inherits)", reason(self.role_call("opus")))
 
+    def implementer(self, model, text="Do the work."):
+        return self.agent(model=model, prompt=text)
+
+    def test_opus_and_fable_need_the_hard_line_whatever_the_strong_tier(self):
+        for strong, standard in (("fable", "sonnet"), ("sonnet", "sonnet"), ("sonnet", "haiku")):
+            self.use(v2_data(self.repo, self.instructions,
+                             {"strong": strong, "standard": standard, "light": "haiku"}))
+            for model in ("opus", "claude-opus-5", "fable"):
+                with self.subTest(strong=strong, standard=standard, model=model):
+                    self.assertEqual(decide(self.implementer(model)), "deny")
+                    self.assertEqual(decide(self.implementer(model, "Hard part: src/a.py")), "allow")
+            self.assertEqual(decide(self.implementer("sonnet")), "allow")
+            self.assertIn(f"start the implementer on {standard}", reason(self.implementer("opus")))
+
+    def test_the_standard_model_needs_no_hard_line(self):
+        for standard, other in (("opus", "fable"), ("fable", "opus")):
+            self.use(v2_data(self.repo, self.instructions,
+                             {"strong": "opus", "standard": standard, "light": "haiku"}))
+            self.assertEqual(decide(self.implementer(standard)), "allow")
+            self.assertEqual(decide(self.implementer(other)), "deny")
+
+    def test_null_standard_tier_is_sonnet(self):
+        self.use(v2_data(self.repo, self.instructions, {"strong": None, "standard": None, "light": None}))
+        self.assertEqual(decide(self.implementer("opus")), "deny")
+        self.assertIn("start the implementer on sonnet", reason(self.implementer("opus")))
+        self.assertEqual(decide(self.implementer("sonnet")), "allow")
+
     def test_newer_version_denied_with_the_fix(self):
         self.use({**v2_data(self.repo, self.instructions), "version": 3})
         event = self.agent(subagent_type="orchestrator:planner", model="opus", prompt="Plan.")
@@ -618,49 +647,49 @@ class SettingsWriteTest(HomeFixture):
     def valid(self):
         return settings_data(self.repo, self.instructions)
 
-    def test_valid_write_allowed(self):
-        self.assertEqual(decide(self.write(self.valid())), "allow")
+    def test_every_direct_edit_denied(self):
+        for tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+            for content in (self.valid(), v2_data(self.repo, self.instructions), "{oops"):
+                with self.subTest(tool=tool, content=content):
+                    self.assertEqual(decide(self.write(content, tool=tool)), "deny")
 
-    def test_version_2_write(self):
-        good = v2_data(self.repo, self.instructions)
-        self.assertEqual(decide(self.write(good)), "allow")
-        event = self.write({**good, "claims": {"label": "a"}})
-        self.assertEqual(decide(event), "deny")
-        self.assertIn("claims: reserved", reason(event))
+    def commands(self, event):
+        """The tool calls that the deny reason gives, split into words."""
+        return [shlex.split(part) for part in reason(event).split("`")[1::2]]
 
-    def test_new_project_settings_validated(self):
+    def test_reason_gives_the_commands_of_the_tool(self):
+        show, write = self.commands(self.write(self.valid()))
+        tool = HOOK.parents[1] / "scripts" / "settings_tool.py"
+        self.assertTrue(tool.is_file())
+        self.assertEqual(show, ["python3", str(tool), "show", "--project-dir", str(self.project)])
+        self.assertEqual(write[:5], ["python3", str(tool), "write", "--project-dir", str(self.project)])
+        self.assertEqual(write[5], "--expect")
+
+    def test_linked_settings_file_or_project_checked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            elsewhere = Path(folder).resolve()
+            (elsewhere / "my-app.json").write_text("{}", encoding="utf-8")
+            (elsewhere / "kept").mkdir()
+            linked_file = self.home / "projects" / "linked-file"
+            linked_file.mkdir()
+            (linked_file / "settings.json").symlink_to(elsewhere / "my-app.json")
+            linked_project = self.home / "projects" / "linked-project"
+            linked_project.symlink_to(elsewhere / "kept")
+            self.addCleanup(shutil.rmtree, linked_file)
+            self.addCleanup(linked_project.unlink)
+            for project in (linked_file, linked_project):
+                for tool in ("Write", "Edit"):
+                    with self.subTest(project=project.name, tool=tool):
+                        event = self.write("{oops", tool=tool, path=project / "settings.json")
+                        self.assertEqual(decide(event), "deny")
+                        self.assertIn(f"--project-dir {shlex.quote(str(project))}", reason(event))
+
+    def test_new_project_denied_too(self):
         target = self.home / "projects" / "fresh" / "settings.json"
-        self.assertEqual(decide(self.write(self.valid(), path=target)), "allow")
-        bad = self.valid()
-        bad["roles_off"] = ["planner"]
-        event = self.write(bad, path=target)
+        event = self.write(self.valid(), path=target)
         self.assertEqual(decide(event), "deny")
-        self.assertIn("roles_off[0]", reason(event))
-
-    def test_invalid_write_denied(self):
-        bad = self.valid()
-        bad["extra"] = True
-        event = self.write(bad)
-        self.assertEqual(decide(event), "deny")
-        self.assertIn("extra: unknown key", reason(event))
-
-    def test_not_json_denied(self):
-        event = self.write("{oops")
-        self.assertEqual(decide(event), "deny")
-        self.assertIn("not valid JSON", reason(event))
-
-    def test_missing_instruction_file_denied(self):
-        data = settings_data(self.repo, self.home / "missing.md")
-        event = self.write(data)
-        self.assertEqual(decide(event), "deny")
-        self.assertIn("instruction files first", reason(event))
-
-    def test_edit_denied(self):
-        for tool in ("Edit", "MultiEdit", "NotebookEdit"):
-            with self.subTest(tool=tool):
-                event = self.write(None, tool=tool)
-                self.assertEqual(decide(event), "deny")
-                self.assertIn("rewrite the whole file with Write", reason(event))
+        self.assertIn("settings_tool.py", reason(event))
+        self.assertNotIn("--expect", reason(event))
 
     def test_name_case_variants_checked(self):
         for path in (
@@ -671,7 +700,7 @@ class SettingsWriteTest(HomeFixture):
             with self.subTest(path=path):
                 event = self.write("{oops", path=path)
                 self.assertEqual(decide(event), "deny")
-                self.assertIn("not valid JSON", reason(event))
+                self.assertIn("settings_tool.py", reason(event))
                 self.assertEqual(decide(self.write(None, tool="Edit", path=path)), "deny")
 
     def test_subagent_denied(self):
@@ -981,7 +1010,7 @@ class TrustedHomeTest(HomeFixture):
         link.symlink_to(self.project)
         event = self.settings_write(link / "settings.json")
         self.assertEqual(decide(event), "deny")
-        self.assertIn("not valid JSON", reason(event))
+        self.assertIn(f"--project-dir {shlex.quote(str(self.project))}", reason(event))
 
     def test_symlink_named_otherwise_checked(self):
         link = Path(self.other.name) / "innocent.json"
@@ -1069,6 +1098,14 @@ class RepoHomeTest(unittest.TestCase):
                 self.assertIn("no valid settings.json yet: run /orchestrator:setup",
                               out["permissionDecisionReason"])
 
+    def test_first_settings_write_in_named_home_denied(self):
+        target = self.home / "projects" / "app" / "settings.json"
+        target.unlink()
+        content = json.dumps({"repo": str(self.repo)})
+        event = {"tool_name": "Write", "cwd": str(self.parent),
+                 "tool_input": {"file_path": str(target), "content": content}}
+        self.assertEqual(self.hook(event)["permissionDecision"], "deny")
+
     def test_settings_write_in_named_home_checked(self):
         target = self.home / "projects" / "app" / "settings.json"
         event = {"tool_name": "Write", "cwd": str(self.parent),
@@ -1120,6 +1157,26 @@ class ReadTest(unittest.TestCase):
     def test_missing_path_allowed(self):
         event = {"tool_name": "Read", "tool_input": {}, "agent_type": IMPLEMENTER}
         self.assertEqual(decide(event), "allow")
+
+
+class NoSettingsModuleTest(unittest.TestCase):
+    """The hook alone: rule 2 still guards `opus`, the other rules let go."""
+
+    def test_strong_implementer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            alone = Path(folder) / HOOK.name
+            shutil.copy(HOOK, alone)
+
+            def run(prompt):
+                event = {"tool_name": "Agent", "tool_input": {
+                    "subagent_type": IMPLEMENTER, "model": "opus", "prompt": prompt}}
+                env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", HOME=folder)
+                env.pop("PYTHONPATH", None)
+                return subprocess.run([sys.executable, str(alone)], input=json.dumps(event), capture_output=True,
+                                      text=True, timeout=20, env=env).stdout
+
+            self.assertIn('"deny"', run("Do the work."))
+            self.assertEqual(run("Complexity: hard"), "")
 
 
 class FailOpenTest(unittest.TestCase):

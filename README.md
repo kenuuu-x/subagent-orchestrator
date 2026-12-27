@@ -40,7 +40,7 @@ Run `/reload-plugins`, then start in your repository:
 ```
 
 A task is plain text, a GitHub issue number such as `#42`, or a tracker key such
-as `ABC-123`. The first run asks four short setup questions.
+as `ABC-123`. The first run asks five short setup questions.
 
 ## Roles
 

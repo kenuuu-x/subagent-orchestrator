@@ -7,10 +7,12 @@ Rules, checked in this order:
 1. `SendMessage` to a finished `orchestrator:implementer` with a long history
    (over CONTEXT_LIMIT tokens) or a long pause (over IDLE_LIMIT_SECONDS) is
    denied: start a new implementer with the next pass number.
-2. `Agent` with `orchestrator:implementer` on `opus` is allowed only when the
-   brief has a standalone line `Complexity: hard` or `Hard part: <files>` (an
-   optional `- ` or `* ` bullet is accepted; `Hard part:` with nothing, `none`,
-   `n/a`, a value starting with `<` or only punctuation does not count).
+2. `Agent` with `orchestrator:implementer` on `opus` or `fable` is allowed only
+   when the brief has a standalone line `Complexity: hard` or
+   `Hard part: <files>` (an optional `- ` or `* ` bullet is accepted;
+   `Hard part:` with nothing, `none`, `n/a`, a value starting with `<` or only
+   punctuation does not count). No check for the model of the project's
+   `standard` tier (`sonnet` unless the settings name another).
 3. `Read` of an image from inside an `orchestrator:*` subagent other than
    `orchestrator:visual-checker` is denied. The main session and subagents of
    any other type may read images.
@@ -40,12 +42,13 @@ Rules, checked in this order:
     IDLE_LIMIT_SECONDS. Writers started in the same assistant message are not
     seen (none of them has a transcript yet).
 11. `Write`, `Edit`, `MultiEdit` or `NotebookEdit` of
-    `<home>/projects/*/settings.json` (names compared without case): denied
-    from a subagent; `Edit`/`MultiEdit`/`NotebookEdit` denied (rewrite the
-    whole file); `Write` denied when the new content fails the settings check.
-    The target is resolved first (cwd, `~`, symlinks); the home is compared
-    without case on a case-insensitive file system. The home is
-    `find_home(cwd)` or a home that the project's repository names.
+    `<home>/projects/*/settings.json` (names compared without case) is denied:
+    that file is changed with `scripts/settings_tool.py` (it checks the content
+    and keeps a copy), which only the orchestrator runs. The target is checked
+    as written and resolved (cwd, `~`, symlinks); the home is compared without
+    case on a case-insensitive file system. The home is `find_home(cwd)` or a
+    home that the project's repository names; in a session of another home the
+    edit is not checked.
 12. `Write`, `Edit`, `MultiEdit` or `NotebookEdit` from a read-only custom role
     (`writes: false`; found from `agent_id`, its transcript brief and the
     settings) outside its trusted task directory is denied. Bash writes are
@@ -59,8 +62,9 @@ calls.
 
 Details:
 
-- Order for an `orchestrator:*` call: rules 4, 2, 5, 6, 7, 8 and, for an
-  implementer or a tester, 10.
+- Order for an `orchestrator:*` call: rules 4, 5, 6, 2, 7, 8 and, for an
+  implementer or a tester, 10. Without the settings module: rules 4 and 2,
+  with `sonnet` as the standard model.
 - Rule 3 also accepts the bare type `visual-checker`.
 - Rule 5: the path is absolute (`~` is not expanded); a bullet and backticks
   are accepted. The deny reason names the cwd and the hook's home.
@@ -87,8 +91,11 @@ Not enforced:
 - the model a subagent really runs on (the route check in `state.md` and the
   reviewer's finding stand in);
 - that a `Sessions` entry is genuine (it is a link, not a proof);
-- a settings file changed through `Bash`, and `Bash` writes of a read-only
-  custom role; the orchestrator is told to write settings only with `Write`;
+- a settings file changed through `Bash`, a subagent that runs
+  `settings_tool.py`, and `Bash` writes of a read-only custom role; the
+  orchestrator is told to write settings only with that tool;
+- an edit, under its own name, of the file that a linked `settings.json`
+  points to;
 - rule 12 without `agent_id` in the event;
 - after a resume of the orchestrator session the old subagent cannot be
   stopped: wait for the time in the deny reason, or ask the human;
@@ -103,6 +110,7 @@ known bad state is an explicit deny with a reason that says how to fix it.
 import json
 import os
 import re
+import shlex
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -112,10 +120,14 @@ try:
 except Exception:  # fail open: rules 5-12 are skipped without the module
     settings_lib = None
 
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SETTINGS_TOOL = os.path.join(PLUGIN_ROOT, "scripts", "settings_tool.py")
 CONTEXT_LIMIT = 200_000
 IDLE_LIMIT_SECONDS = 60 * 60
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 IMPLEMENTER = "orchestrator:implementer"
+# Rule 2, until the plugin's own roles follow the tiers of the settings.
+HARD_ONLY_MODELS = ("opus", "fable")
 PLUGIN_PREFIX = "orchestrator:"
 VISUAL_CHECKER = ("orchestrator:visual-checker", "visual-checker")
 # Plugin roles that never write in a worktree; they do not hold the writer lock.
@@ -226,15 +238,8 @@ def check_plugin_agent(event, tool_input, subagent_type, prompt):
     if not model:
         role = "An implementer" if subagent_type == IMPLEMENTER else subagent_type
         deny(f"{role} needs an explicit model: pass model and effort explicitly (see roles-and-models.md).")
-    # Rule 2.
-    if subagent_type == IMPLEMENTER and (model == "opus" or model.startswith("claude-opus")):
-        if not HARD_MARKER.search(prompt):
-            deny(
-                "An implementer on opus is only for a hard task or a hard part. Add the standalone line "
-                "'Complexity: hard' or 'Hard part: <files>' (as written in 01-plan.md) to the brief "
-                "and limit the brief to those files. Otherwise start the implementer on sonnet."
-            )
     if settings_lib is None:
+        check_strong_implementer(subagent_type, model, prompt, "sonnet")
         return
     # Rule 5.
     cwd = event_cwd(event)
@@ -265,6 +270,7 @@ def check_plugin_agent(event, tool_input, subagent_type, prompt):
     data, errors = settings_lib.load_settings(project)
     if errors:
         deny(f"The settings file {path} is invalid: " + "; ".join(errors) + ". Fix it or re-run setup (/orchestrator:setup).")
+    check_strong_implementer(subagent_type, model, prompt, standard_model(data))
     # Rule 7.
     session_id = event.get("session_id")
     if isinstance(session_id, str) and session_id:
@@ -285,6 +291,26 @@ def check_plugin_agent(event, tool_input, subagent_type, prompt):
     # Rule 10.
     if subagent_type in WRITING_PLUGIN_ROLES:
         check_one_writer(event, prompt, WRITING_PLUGIN_ROLES[subagent_type])
+
+
+def standard_model(data):
+    """Family of the model of the `standard` tier; a tier set to `null` has no
+    name of its own, so the adapter default stands for it."""
+    chosen = settings_lib.resolve_model(data, "standard")
+    return model_family(chosen or settings_lib.DEFAULT_MODELS[settings_lib.CLAUDE_CODE]["standard"])
+
+
+def check_strong_implementer(subagent_type, model, prompt, standard):
+    # Rule 2.
+    family = model_family(model)
+    if subagent_type != IMPLEMENTER or family not in HARD_ONLY_MODELS or family == standard:
+        return
+    if not HARD_MARKER.search(prompt):
+        deny(
+            f"An implementer on {family} is only for a hard task or a hard part. Add the standalone line "
+            "'Complexity: hard' or 'Hard part: <files>' (as written in 01-plan.md) to the brief "
+            f"and limit the brief to those files. Otherwise start the implementer on {standard}."
+        )
 
 
 def event_cwd(event):
@@ -551,7 +577,7 @@ def check_read_only_role_write(event, tool_input):
     )
 
 
-def check_settings_write(event, tool):
+def check_settings_write(event):
     # Rule 11.
     tool_input = event.get("tool_input") or {}
     if not isinstance(tool_input, dict):
@@ -559,34 +585,39 @@ def check_settings_write(event, tool):
     target = tool_input.get("file_path") or tool_input.get("notebook_path")
     if not isinstance(target, str) or not target:
         return
-    # Resolve first (cwd, ~, symlinks), then check the name, so a symlink or a
-    # case variant of the home cannot hide the settings file.
+    # A link can give the file another name, so both forms count: the path as
+    # written and the resolved one.
     cwd = event_cwd(event)
-    target = os.path.realpath(os.path.join(cwd, os.path.expanduser(target)))
-    if os.path.basename(target).lower() != settings_lib.SETTINGS_FILE:
-        return
-    projects = os.path.dirname(os.path.dirname(target))
+    path = os.path.join(cwd, os.path.expanduser(target))
+    for candidate in (os.path.normpath(path), os.path.realpath(path)):
+        if is_settings_file(candidate, cwd, tool_input):
+            deny_settings_edit(event, candidate)
+
+
+def is_settings_file(path, cwd, tool_input):
+    if os.path.basename(path).lower() != settings_lib.SETTINGS_FILE:
+        return False
+    projects = os.path.dirname(os.path.dirname(path))
     if os.path.basename(projects).lower() != "projects":
-        return
-    home = os.path.dirname(projects)
-    if not settings_lib.same_path(home, settings_lib.find_home(cwd)) and not written_home_named(
-        os.path.dirname(target), tool_input
-    ):
-        return
+        return False
+    if settings_lib.same_path(os.path.dirname(projects), settings_lib.find_home(cwd)):
+        return True
+    return written_home_named(os.path.dirname(path), tool_input)
+
+
+def deny_settings_edit(event, path):
     if event.get("agent_type"):
-        deny(f"Only the orchestrator writes {target}; a subagent must not change the settings.")
-    if tool != "Write":
-        deny(f"Do not {tool} {target}: rewrite the whole file with Write, so the hook can validate it.")
-    try:
-        data = json.loads(str(tool_input.get("content") or ""))
-    except (ValueError, RecursionError) as error:
-        deny(f"The new {target} is not valid JSON ({error}). Write one JSON object as setup.md describes.")
-    errors = settings_lib.validate_settings(data) or settings_lib.check_instruction_paths(data)
-    if errors:
-        deny(
-            f"The new {target} breaks the settings rules of setup.md: " + "; ".join(errors)
-            + ". Write the instruction files first, then the settings."
-        )
+        deny(f"Only the orchestrator changes {path}; a subagent must not change the settings.")
+    tool = f"python3 {shlex.quote(SETTINGS_TOOL)}"
+    folder = f"--project-dir {shlex.quote(os.path.dirname(path))}"
+    if os.path.exists(path):
+        how = f"`{tool} show {folder}`, then `{tool} write {folder} --expect <the revision it gave>`"
+    else:
+        how = f"`{tool} write {folder}`"
+    deny(
+        f"Do not edit {path} directly. Run {how} with the whole new JSON on standard input "
+        "(setup.md, 'Settings tool'): the tool checks the content and keeps a copy of the old one."
+    )
 
 
 def written_home_named(project, tool_input):
@@ -629,7 +660,7 @@ def main():
         elif tool == "Read":
             check_read(event)
         elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit") and settings_lib is not None:
-            check_settings_write(event, tool)
+            check_settings_write(event)
             if isinstance(event.get("tool_input"), dict):
                 check_read_only_role_write(event, event["tool_input"])
     except SystemExit:
