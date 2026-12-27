@@ -9,6 +9,7 @@ Keep this module and those two files in step.
 - `project_key(repo)`, `project_dir(home, repo)`: the project lookup.
 - `load_settings(project_dir)`: `(settings, errors)`, always in the version 2
   shape; a version 1 file is upgraded in memory and never rewritten.
+- `credential_errors(data)`: the places that look like a credential.
 - `validate_settings(data)`: the pure schema check of version 1 or 2 (no file
   system access).
 - `upgrade_settings(data)`: a valid version 1 object in the version 2 shape.
@@ -469,6 +470,12 @@ def _content_errors(data, credentials):
         elif credentials and isinstance(value, str) and CREDENTIAL.search(value):
             errors.append(f"{where}: looks like a credential; remove it, logins stay in the client itself")
     return sorted(errors)
+
+
+def credential_errors(data):
+    """Each place of `data` that looks like a credential, without its value;
+    for a nesting that no valid file has, only that."""
+    return _content_errors(data, credentials=True)
 
 
 def validate_settings(data):
