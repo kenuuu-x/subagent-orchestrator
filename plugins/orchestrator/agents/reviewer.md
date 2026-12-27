@@ -48,7 +48,7 @@ not guess.
    calls in `state.md` with `settings.json`. Add a finding when a role in
    `roles_off` was run, a custom role of the phases `research`, `plan` or
    `implementation` was not run, or a call's model or effort differs from the
-   settings. Route-check findings are minor and go to the orchestrator. They
+   settings (the brief gives the model of a role's `tier`). Route-check findings are minor and go to the orchestrator. They
    are major only when the wrongly run role changed the diff, and then the
    finding is on those changes. No disagreement: say it was checked.
 5. For a re-review, check only the fixes and the previous findings.

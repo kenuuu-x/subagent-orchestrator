@@ -1,7 +1,8 @@
 # Roles and models
 
 Pass `model` (alias: `opus`, `sonnet`, `haiku`) and `effort` (`low`, `medium`,
-`high`, `xhigh`) explicitly on every `Agent` call. Write both to `state.md`.
+`high`, `xhigh`) explicitly on every `Agent` call. Write both to `state.md`. Only a custom role
+whose tier is `null` gets no `model`.
 That is the route check: the session cannot observe the actual model of a
 subagent. The hook denies any plugin agent call without `model`. It also
 denies a custom role call whose model or effort differs from the settings.

@@ -23,7 +23,7 @@ list, five task directories (rows whose phase is not `done`). With several
 active runs of one session the last by project and run name is used. A prompt
 of an unlisted session gets only the bootstrap line, and only for that command.
 Invalid settings: the lines give the first error and point to
-`/orchestrator:setup`.
+`/orchestrator:setup`. A custom role is shown with the model of its tier.
 
 Any error injects nothing: the hook must never break the session.
 """
@@ -79,9 +79,8 @@ def bootstrap_line(session_id):
 def roles_summary(data):
     off = ", ".join(str(r) for r in data.get("roles_off") or []) or "none"
     custom = ", ".join(
-        f"{r.get('name')} {r.get('model')}/{r.get('effort')} {r.get('phase')}"
-        for r in data.get("custom_roles") or []
-        if isinstance(r, dict)
+        f"{r['name']} {settings_lib.resolve_model(data, r['tier']) or 'inherit'}/{r['effort']} {r['phase']}"
+        for r in data["custom_roles"]
     ) or "none"
     return f"roles off: {quoted(off, LIST_LIMIT)}; custom roles: {quoted(custom, LIST_LIMIT)}"
 

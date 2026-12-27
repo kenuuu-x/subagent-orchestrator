@@ -39,8 +39,8 @@ If the repository path or the task directory is missing, ask. Do not guess.
    line `Hard part: <files>` instead of `Complexity: hard`.
 3. Read the role and model table and fill it in for this task's class. Then
    read `settings.json` and adjust the table: leave out the roles in
-   `roles_off`, and add each custom role with its `phase`, `model` and `effort`
-   from the settings, and whether it writes. Never change a value from the
+   `roles_off`, and add each custom role with its `phase` and `effort` from the
+   settings, its model from the brief, and whether it writes. Never change a value from the
    settings. A missing or unreadable settings file: ask.
 4. Write `01-plan.md`.
 

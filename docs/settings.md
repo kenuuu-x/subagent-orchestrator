@@ -34,7 +34,8 @@ reviewer. You choose:
 
 - a name and what the role checks or does;
 - the phase when it runs;
-- the model and the effort.
+- the strength of its model (`strong`, `standard` or `light`: opus, sonnet or
+  haiku) and the effort.
 
 A role is **read-only by default**. It runs in the phase `research`, `plan`,
 `review` or `publish`, and writes only its own notes.
@@ -92,4 +93,4 @@ Build, test and lint commands and the rules for branches and commits come from
 ## Full format
 
 The complete example and the strict rules for `settings.json` are in the
-[setup reference](../plugins/orchestrator/skills/orchestrator/references/setup.md#schema-version-1).
+[setup reference](../plugins/orchestrator/skills/orchestrator/references/setup.md#schema-version-2).
