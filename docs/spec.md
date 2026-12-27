@@ -120,7 +120,8 @@ plugins/orchestrator/
 tests/check_contract.py                  the structural contract
 tests/test_*.py                          unittest for the hooks and the contract
 scripts/validate.sh                      runs the contract and the tests
-README.md, LICENSE (MIT), .gitignore
+docs/                                    this spec, user guides, README diagrams
+README.md, README.ru.md, LICENSE (MIT), .gitignore
 ```
 
 The three skills have `disable-model-invocation: true`, as do the commands:
@@ -185,7 +186,8 @@ answers briefly and puts details into files.
 `README.md`, with details allowed in `docs/`, covers: what the plugin is,
 install, requirements, a quick start example, how a task flows, the role and
 model table, the complexity class, setup and integrations, the files it
-creates, customising, limitations and the license.
+creates, customising, limitations and the license. `README.md` and
+`README.ru.md` have the same content: change both together.
 
 ## Hooks
 

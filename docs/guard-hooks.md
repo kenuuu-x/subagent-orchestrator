@@ -1,0 +1,94 @@
+# Guard hooks
+
+The plugin has two local Python scripts that Claude Code runs as hooks. They use
+only the Python standard library and make no network calls.
+
+## The guard
+
+[`subagent-guard.py`](../plugins/orchestrator/hooks/subagent-guard.py) runs
+before a subagent call, a message to a subagent, a file read or a file edit. When
+it refuses an action, it gives the reason and says how to fix it.
+
+### Setup and runs
+
+- An agent of this plugin starts only with a valid `settings.json` and from a
+  session that is listed in an active run.
+- Its brief must name the task directory, and that directory must be in the
+  work folder of the project.
+- A role that you switched off is not started.
+
+### Cost
+
+- Every agent of this plugin needs an explicit model.
+- An implementer on opus needs the line `Complexity: hard` or
+  `Hard part: <files>` in its brief.
+- A finished implementer is not continued when its history is over 200k tokens
+  or when it was idle for more than an hour. A new one starts from the task
+  files.
+- Of the plugin's roles, only the visual checker opens images. The others read
+  its text verdict.
+
+### One writer per worktree
+
+- The brief of an implementer, a tester or a writing custom role must name its
+  worktree.
+- A second writer in the same worktree is refused while the first one is
+  unfinished. A subagent that was idle for more than 60 minutes no longer
+  counts.
+
+### Settings file
+
+- Only the orchestrator writes `settings.json`, always as a whole file. The hook
+  checks the content first.
+- Partial edits and edits by a subagent are refused. The hook follows relative
+  paths and symlinks, so a link to the file does not get around the check.
+
+### Custom roles
+
+- A custom role runs on the model from your settings. The effort is checked when
+  the call names one.
+- A read-only custom role can write only inside its task directory.
+- If a role uses your own agent type, its model is checked in every session in
+  that repository, also outside a run.
+
+### Broken settings
+
+Invalid settings block every agent of this plugin. Other subagents are blocked
+only when they run a custom role, or when they are called from a session in an
+active run or name a task directory of that project.
+
+## The reminder
+
+[`orchestrator-context.py`](../plugins/orchestrator/hooks/orchestrator-context.py)
+helps the orchestrator keep its place in a long session. It acts only in a
+session that is listed in an active run, and when you start the orchestrator.
+
+- With every prompt it adds a short reminder: the run, the chat language, the
+  roles that are off and your custom roles.
+- After a compaction or a resume it adds more: the code host, the tracker, the
+  active tasks, and the instruction to read the state files again.
+
+Values from your files are added as short quoted data, one line each.
+
+## What the hooks cannot do
+
+- **They do not check shell commands.** A settings file changed through the
+  shell is not noticed. The same is true for a read-only role that writes
+  through the shell. The reviewer has no edit tools, but it does have a shell.
+- **They do not enforce the workflow.** Plan approval, review before commit,
+  the limit of three implementers and "merge only when asked" are instructions
+  to the model.
+- **They do not see the real model.** They check the model that was requested.
+- **They miss writers started in the same message.** The check sees only
+  subagents that already exist. The orchestrator is told to start one writer
+  per message.
+- **They can hold a worktree too long.** After a crash the lock can last up to
+  60 minutes.
+- **They let the call through on an unexpected error.** A broken hook must not
+  break your session. This also means that nothing is checked when `python3` is
+  missing.
+
+For a hard guarantee, use the protection rules of your code host and the
+permission settings of Claude Code.
+
+The full technical description is in the [design spec](spec.md).
