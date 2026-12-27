@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 492" width="560" height="492" role="img" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
+<title>Вы даёте задачи и утверждаете каждый план. Агенты планируют, пишут код, проверяют его и открывают pull request. Вы смотрите его и просите влить.</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker></defs>
+<rect x="1" y="1" width="558" height="490" rx="12" fill="#ffffff" stroke="#d1d9e0"/>
+<text x="135.0" y="38" font-size="18" font-weight="700" fill="#0969da" text-anchor="middle">ВЫ</text>
+<text x="425.0" y="38" font-size="18" font-weight="700" fill="#59636e" text-anchor="middle">АГЕНТЫ</text>
+<rect x="20" y="58" width="230" height="54" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+<text x="135.0" y="93" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Даёте задачи</text>
+<rect x="20" y="148" width="230" height="54" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+<text x="135.0" y="183" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Утверждаете план</text>
+<rect x="20" y="328" width="230" height="54" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+<text x="135.0" y="363" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Смотрите PR</text>
+<rect x="20" y="418" width="230" height="54" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.5"/>
+<text x="135.0" y="453" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Просите влить</text>
+<rect x="310" y="58" width="230" height="54" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.5"/>
+<text x="425.0" y="93" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Составляют план</text>
+<rect x="310" y="148" width="230" height="54" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.5"/>
+<text x="425.0" y="183" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Пишут код</text>
+<rect x="310" y="238" width="230" height="54" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.5"/>
+<text x="425.0" y="273" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Проверяют код</text>
+<rect x="310" y="328" width="230" height="54" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.5"/>
+<text x="425.0" y="363" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Открывают PR</text>
+<rect x="310" y="418" width="230" height="54" rx="8" fill="#f6f8fa" stroke="#818b98" stroke-width="1.5"/>
+<text x="425.0" y="453" font-size="23" font-weight="600" fill="#1f2328" text-anchor="middle">Вливают</text>
+<path d="M254 85H306" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<path d="M254 175H306" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<path d="M254 445H306" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<path d="M425.0 112V118Q425.0 126 417.0 126H143.0Q135.0 126 135.0 134V145" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<path d="M407.0 202V235" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<path d="M443.0 238V205" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<text x="457.0" y="226" font-size="18" font-weight="400" fill="#59636e" text-anchor="start">правки</text>
+<path d="M425.0 292V325" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<path d="M306 345H254" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<path d="M254 365H306" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+<path d="M135.0 382V415" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#a)"/>
+</svg>
