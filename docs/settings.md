@@ -1,20 +1,25 @@
 # Settings
 
-Each project has one settings file. The first run in a repository asks four
+Each project has one settings file. The first run in a repository asks five
 questions and saves the answers. Nothing is written to your repository.
 
-## The four questions
+## The five questions
 
 1. **Tracker and mode.** Where your tasks are, or `none`.
    In mode `read-only` the plugin only reads tasks. In mode `automate` it also
    sets statuses and writes comments, and you give it three status names: start,
    review and done.
-2. **Code host.** Where pull requests go, or `none` for local commits. See
+2. **Code host.** Where pull requests go, or `none` for local commits. It also
+   asks whether `gh` or `glab` is logged in to the right account for this
+   project; if not, you name an MCP server or your own client command. This
+   version saves that answer but does not use it yet. See
    [Trackers and code hosts](#trackers-and-code-hosts).
 3. **Roles.** You can switch off the scout, the tester and the visual checker,
    and add custom roles.
 4. **Chat language.** The language of the messages to you. Code, commits, pull
    requests and tracker comments follow the rules of your repository.
+5. **Other settings.** It shows the defaults and asks what to change. Most of
+   them are saved but not used yet; the plugin tells you when you pick one.
 
 ## Change a setting
 
@@ -26,6 +31,19 @@ Any of these works:
 
 A change applies from the next phase. A subagent that is already running keeps
 its instructions.
+
+The plugin changes the file with its
+[settings tool](../plugins/orchestrator/scripts/settings_tool.py). The tool
+checks the new content, prints which keys changed and refuses to overwrite a
+change made meanwhile. It keeps the old content beside the file: the last ten
+as `settings.previous.<number>.<id>.json`, and a version 1 file as
+`settings.v1.json`. Direct edits by Claude are refused. Your own edits in an
+editor are not affected.
+
+A file from plugin 0.2.0 keeps working. With a code host, the first run asks
+about the `gh` or `glab` account and saves the file in the new format; with
+`none` the file stays as it is. To go back to 0.2.0, copy `settings.v1.json`
+over `settings.json`.
 
 ## Custom roles
 

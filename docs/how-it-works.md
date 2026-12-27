@@ -139,6 +139,7 @@ Task notes live outside your repository, grouped by project:
 ~/.subagent-orchestrator/
   projects/<project-key>/
     settings.json            your setup answers
+    settings.previous.*.json copies of earlier content
     roles/<name>.md          instructions of your custom roles
     runs/<run-id>.md         state of one run: queue, your decisions,
                              active subagents

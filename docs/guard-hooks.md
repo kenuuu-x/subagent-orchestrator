@@ -20,8 +20,9 @@ it refuses an action, it gives the reason and says how to fix it.
 ### Cost
 
 - Every agent of this plugin needs an explicit model.
-- An implementer on opus needs the line `Complexity: hard` or
-  `Hard part: <files>` in its brief.
+- An implementer on opus or fable needs the line `Complexity: hard` or
+  `Hard part: <files>` in its brief, unless that is the model of your
+  `standard` tier.
 - A finished implementer is not continued when its history is over 200k tokens
   or when it was idle for more than an hour. A new one starts from the task
   files.
@@ -38,10 +39,14 @@ it refuses an action, it gives the reason and says how to fix it.
 
 ### Settings file
 
-- Only the orchestrator writes `settings.json`, always as a whole file. The hook
-  checks the content first.
-- Partial edits and edits by a subagent are refused. The hook follows relative
-  paths and symlinks, so a link to the file does not get around the check.
+- A direct edit of `settings.json` by Claude is refused. The orchestrator
+  changes the file with the plugin's settings tool, which checks the content and
+  keeps a copy of the old one.
+- The hook covers the work home of the session and a home that the project's
+  repository names. A session with another home is not checked.
+- The hook checks the path as written and resolved, so a symlinked file or
+  project folder is covered. An edit of the link's target under its own name is
+  not.
 
 ### Custom roles
 
@@ -73,8 +78,9 @@ Values from your files are added as short quoted data, one line each.
 ## What the hooks cannot do
 
 - **They do not check shell commands.** A settings file changed through the
-  shell is not noticed. The same is true for a read-only role that writes
-  through the shell. The reviewer has no edit tools, but it does have a shell.
+  shell is not noticed, and a subagent that runs the settings tool is not
+  stopped. The same is true for a read-only role that writes through the shell.
+  The reviewer has no edit tools, but it does have a shell.
 - **They do not enforce the workflow.** Plan approval, review before commit,
   the limit of three implementers and "merge only when asked" are instructions
   to the model.

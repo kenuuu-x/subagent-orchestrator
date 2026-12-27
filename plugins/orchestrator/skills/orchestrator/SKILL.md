@@ -49,7 +49,7 @@ Read the chosen adapters when the first task needs them.
    invalid: run the setup interview ([setup.md](references/setup.md)) before the
    intake of any task, and write the file only after the human answered. The
    settings fix the code host, the tracker and its mode, the roles that are
-   off, the custom roles and the chat language.
+   off, the custom roles and the chat language. Version 1: see setup.md.
 6. Run file: list the active run files of the project. None: start a new run
    from the template in [task-files.md](references/task-files.md). Some: show
    them and ask which to resume or whether to start a new run; never resume
@@ -182,8 +182,8 @@ as `custom:<name>`. Hook points:
 - Pass `model` and `effort` explicitly on every `Agent` call (the only exception:
   setup.md, "Tiers") and write them to `state.md`. That is your route check. The hook denies a plugin agent call
   without `model`, and without the `Task directory:` line in the brief.
-- Write `settings.json` only with the Write tool and the whole file; the hook
-  validates it and refuses subagents and Edit.
+- Change `settings.json` only with the settings tool (setup.md); the hook
+  denies direct edits.
 - The hooks add a reminder of the run and the settings to your context. After a
   compaction or resume re-read the run file and each `state.md`, as it says.
 - Every implementer, tester and writing custom role brief has the standalone

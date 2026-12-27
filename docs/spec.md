@@ -121,6 +121,7 @@ plugins/orchestrator/
   hooks/subagent-guard.py                PreToolUse rules
   hooks/orchestrator-context.py          re-injects run and settings
   hooks/orchestrator_settings.py         shared settings and path code
+  scripts/settings_tool.py               checks and writes settings files
 tests/check_contract.py                  the structural contract
 tests/test_*.py                          unittest for the hooks and the contract
 scripts/validate.sh                      runs the contract and the tests
@@ -142,8 +143,9 @@ they are read by path.
 - Project directory: `<home>/projects/<project-key>/`, the key from the name of
   the main checkout directory.
 - Settings file: `<home>/projects/<project-key>/settings.json`, schema version
-  2, strict JSON. A version 1 file is upgraded in memory and never rewritten
-  without a change by the human. Custom role instructions:
+  2, strict JSON, written by `scripts/settings_tool.py`, which keeps the old
+  content beside it. A version 1 file is upgraded in memory and rewritten
+  only after the human answered or changed a setting. Custom role instructions:
   `<home>/projects/<project-key>/roles/<name>.md`.
 - Run file, one per run: `<home>/projects/<project-key>/runs/<run-id>.md`, run
   id `<YYYYMMDD-HHMM>`. Its `- Run id:`, `- Status: active|finished` and
@@ -203,7 +205,8 @@ orchestrator session, and nothing to other sessions. Both fail open on an
 unexpected error: a hook must never break a session. The rules, their order and
 what they cannot enforce are in the headers of the two hook files.
 
-- The strong-model rule covers the alias `opus` and full `claude-opus-*` ids.
+- The strong-model rule covers `opus` and `fable`, as aliases or full
+  `claude-*` ids, except the model of the project's `standard` tier.
 - After a crashed writer, check its `agent-<id>.meta.json` or stop it before
   waiting out the worktree lock.
 - The context hook renders every value from the settings and the run file as
