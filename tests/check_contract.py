@@ -2,22 +2,33 @@
 """Structural contract for the plugin.
 
 Fails when:
-- a file mentions a forbidden (company-, product- or platform-specific) word;
+- a file mentions a platform-specific word, or has Cyrillic text outside the
+  Russian README and its diagrams (`README.ru.md`, `docs/assets/*.ru*.svg`);
+- a file holds something that looks private (see CATEGORIES);
+- a file or a file name holds a word of the local private list (optional,
+  never committed: `private-words.txt` in `$SUBAGENT_ORCHESTRATOR_HOME`, else
+  `~/.subagent-orchestrator/`; one word or phrase per line, `#` comments,
+  matched without case as a substring; the word is never printed);
+- the instruction texts exceed their word budget;
 - a skill, agent or command has broken frontmatter;
 - a relative markdown link does not resolve;
 - an `orchestrator:<name>` reference names neither an agent nor a command that
   exists;
 - manifests disagree on name or version;
-- the role table differs between README, spec and roles-and-models.md;
+- neither a README nor `docs/` has a role and model table;
+- a table of a README or of `docs/` states models and efforts that no row of the role table in
+  roles-and-models.md has;
 - a user-facing marker (home override line, pass goal, verdict line) is spelled
   differently from the spec;
 - a stale work-home path from 0.1.0 appears anywhere;
 - the implementer description does not name all six pass goals;
 - a tracker or code-host adapter is missing or lacks one of its fixed headings;
 - an integration name (a code host or tracker product) appears outside the
-  adapters, the setup reference, the settings hook module and the README;
+  adapters, the setup reference, the settings hook module and the user
+  documents (READMEs, `docs/`);
 - a settings marker (path, language rule, custom-roles rule) is missing from
-  the spec, the skill, the setup reference or the README;
+  the spec, the skill, the setup reference or the README (the README is held
+  to short phrases, not to exact sentences);
 - the settings example in the setup reference fails `validate_settings()`;
 - the PreToolUse matcher does not cover the settings-file writes;
 - a hook command runs a missing script;
@@ -26,18 +37,105 @@ Fails when:
 """
 
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins" / "orchestrator"
 
-FORBIDDEN = re.compile(
-    r"locali|localiapp|\bpult\b|opsbot|yandex(?![ -]tracker)|gradle|android|\bios\b"
-    r"|maestro|emulator|figma|studioprojects|build-lock|work-slot|[а-яё]",
+# Stack words: the plugin is generic. Private names are not listed here, they
+# come from the local private list.
+PLATFORM_WORDS = re.compile(
+    r"yandex(?![ -]tracker)|gradle|android|\bios\b"
+    r"|maestro|emulator|figma|studioprojects",
     re.IGNORECASE,
 )
+CYRILLIC = re.compile(r"[а-яё]", re.IGNORECASE)
+# The only Russian files: the translated README and its diagrams.
+TRANSLATION = re.compile(r"README\.ru\.md|docs/assets/[^/]+\.ru(?:-[a-z]+)?\.svg")
+
+# Public categories of text that must not appear in a public repository. Each
+# entry is (name, pattern, allowed(match) -> bool). The matched text is never
+# printed.
+SAMPLE_TICKETS = {"ABC-123", "QUEUE-123", "ENG-123"}
+STANDARD_PREFIXES = {"UTF", "SHA", "ISO", "RFC"}
+EXAMPLE_DOMAINS = ("example.com", "example.org", "example.net")
+ADDRESS_SAMPLES = {"git@github.com", "git@gitlab.com", "noreply@anthropic.com"}
+MENTION_SAMPLES = {"login", "me"}
+URL_HOSTS = {
+    "agentskills.io", "cli.github.com", "code.claude.com", "developers.openai.com",
+    "docs.claude.com", "docs.github.com", "docs.gitlab.com", "github.com",
+    "gitlab.com", "img.shields.io", "learn.chatgpt.com", "semver.org",
+    "www.conventionalcommits.org", "www.w3.org", "localhost", "127.0.0.1",
+}
+
+
+def _is_example_host(host):
+    return any(host == d or host.endswith("." + d) for d in EXAMPLE_DOMAINS)
+
+
+def _allowed_email(match):
+    text = match.group(0).lower()
+    return text in ADDRESS_SAMPLES or _is_example_host(text.rsplit("@", 1)[1])
+
+
+def _allowed_ticket(match):
+    return match.group(0) in SAMPLE_TICKETS or match.group(1) in STANDARD_PREFIXES
+
+
+def _allowed_url(match):
+    host = match.group(1).lower().rstrip(".")
+    return host in URL_HOSTS or _is_example_host(host)
+
+
+def _never(match):
+    return False
+
+
+CATEGORIES = (
+    ("personal home path", re.compile(
+        r"(?:(?<![\w.>}-])/(?:Users|home)/|\b[A-Z]:\\+Users\\+)(?!dev(?![\w.-]))\w[\w.-]*"
+    ), _never),
+    ("e-mail address", re.compile(
+        r"[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+    ), _allowed_email),
+    ("private IP address", re.compile(
+        r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])"
+        r"|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}(?!\.?\d)"
+    ), _never),
+    ("internal host name", re.compile(
+        r"(?<![\w.-])(?:[a-z0-9-]+\.)+(?:internal|local|corp|lan|intranet)(?![\w(-]|\.\w)",
+        re.IGNORECASE,
+    ), _never),
+    ("ticket key", re.compile(r"(?<![\w-])([A-Z][A-Z0-9]+)-\d+(?!\w)"), _allowed_ticket),
+    ("token or key", re.compile(
+        r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}"
+        r"|(?<![\w-])sk-[\w-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
+        r"|AIza[\w-]{35}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.|-----BEGIN [A-Z ]*PRIVATE KEY"
+    ), _never),
+    ("@login mention", re.compile(
+        r"(?<![\w.@/$+-])@([A-Za-z][A-Za-z0-9-]*)(?![\w(-]|\.\w)"
+    ), lambda match: match.group(1).lower() in MENTION_SAMPLES),
+    ("URL outside the allow list", re.compile(
+        r"(?:https?|ssh|git|s?ftp|wss?)://(?:[^\s/\"'`<>]*@)?([A-Za-z0-9.-]+)", re.IGNORECASE
+    ), _allowed_url),
+    ("service host name", re.compile(
+        r"(?<![\w.@/-])((?:git|gitlab|jira|confluence|wiki|ci|jenkins|vpn|registry|nexus"
+        r"|grafana|youtrack|teamcity|artifactory)(?:\.[a-z0-9-]+)+\.[a-z]{2,})(?![\w-]|\.\w)",
+        re.IGNORECASE,
+    ), _allowed_url),
+)
+DECORATOR = re.compile(r"^\s*@[A-Za-z_][\w.]*(?:\(.*)?$")
+
+# Word budgets of the instruction texts. A new rule has to replace an old one.
+# The first two are today's size, rounded up; the targets are 8000 and 17500.
+START_SET_LIMIT = 9450
+TOTAL_LIMIT = 17600
+CODEX_ADAPTER_LIMIT = 900
+
 # Integration names are product features, not company words: the adapters, the
 # setup reference and the settings hook module (both hold the schema enums) and
 # the README may name them.
@@ -46,9 +144,16 @@ INTEGRATION = re.compile(r"gitlab|\bglab\b|yandex[ -]tracker", re.IGNORECASE)
 REFS = PLUGIN / "skills" / "orchestrator" / "references"
 ADAPTERS = REFS / "adapters"
 HOOKS = PLUGIN / "hooks"
-INTEGRATION_ALLOWED = {ROOT / "README.md", REFS / "setup.md", HOOKS / "orchestrator_settings.py"}
-# The spec and this test list the forbidden words on purpose.
-FORBIDDEN_SKIP = {ROOT / "docs" / "spec.md", Path(__file__).resolve()}
+INTEGRATION_ALLOWED = {REFS / "setup.md", HOOKS / "orchestrator_settings.py"}
+# This file spells out the platform words and integration names on purpose.
+# Private words and the public categories are checked here too.
+SELF = Path(__file__).resolve()
+CODEX_ADAPTER = ADAPTERS / "runtime-codex.md"
+# Read at the start of every run.
+START_SET = (PLUGIN / "skills" / "orchestrator" / "SKILL.md",) + tuple(
+    REFS / f"{name}.md"
+    for name in ("workflow", "roles-and-models", "briefs", "parallel-work", "task-files", "setup")
+)
 
 TRACKER_ADAPTERS = (
     "tracker-github-issues", "tracker-mcp", "tracker-jira", "tracker-linear",
@@ -100,17 +205,111 @@ def frontmatter(path):
     return fields
 
 
-def check_forbidden():
-    for path in text_files():
-        if path in FORBIDDEN_SKIP:
+def repository_files():
+    """Every file that could be committed: tracked and untracked but not
+    ignored. Without git, everything but caches."""
+    if (ROOT / ".git").exists():
+        listed = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            capture_output=True, check=True,
+        ).stdout.decode("utf-8")
+        paths = [ROOT / name for name in listed.split("\0") if name]
+    else:
+        paths = [p for p in ROOT.rglob("*") if "__pycache__" not in p.parts]
+    return sorted(p for p in paths if p.is_file())
+
+
+def private_words_path():
+    home = os.environ.get("SUBAGENT_ORCHESTRATOR_HOME") or "~/.subagent-orchestrator"
+    return Path(home).expanduser() / "private-words.txt"
+
+
+def load_private_words(path):
+    """The words of the local private list; empty when there is no list."""
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return []
+    lines = (line.strip() for line in text.splitlines())
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def mask(text, words):
+    for word in sorted(words, key=len, reverse=True):
+        text = re.sub(re.escape(word), "***", text, flags=re.IGNORECASE)
+    return text
+
+
+def user_document(path):
+    """A README or a file of `docs/`: text for people, not an instruction."""
+    parts = path.relative_to(ROOT).parts
+    return parts[0] == "docs" or (len(parts) == 1 and parts[0].startswith("README"))
+
+
+def translation(path):
+    return bool(TRANSLATION.fullmatch(path.relative_to(ROOT).as_posix()))
+
+
+def category_hits(line, python=False):
+    """Names of the public categories that the line matches."""
+    hits = []
+    for name, pattern, allowed in CATEGORIES:
+        if python and name == "@login mention" and DECORATOR.match(line):
             continue
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            match = FORBIDDEN.search(line)
+        if any(not allowed(match) for match in pattern.finditer(line)):
+            hits.append(name)
+    return hits
+
+
+def check_content(words):
+    for path in repository_files():
+        relative = str(path.relative_to(ROOT))
+        if any(word.casefold() in relative.casefold() for word in words):
+            fail(path, "private word in the file name")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            fail(path, "not UTF-8 text, cannot be checked")
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if any(word.casefold() in line.casefold() for word in words):
+                fail(path, f"line {number}: private word")
+            for name in category_hits(line, path.suffix == ".py"):
+                fail(path, f"line {number}: {name}")
+            if path == SELF:
+                continue
+            if not translation(path) and CYRILLIC.search(line):
+                fail(path, f"line {number}: Cyrillic text")
+            match = PLATFORM_WORDS.search(line)
             if match:
                 fail(path, f"line {number}: forbidden word {match.group(0)!r}")
             match = INTEGRATION.search(line)
-            if match and path not in INTEGRATION_ALLOWED and ADAPTERS not in path.parents:
+            allowed = path in INTEGRATION_ALLOWED or ADAPTERS in path.parents or user_document(path)
+            if match and not allowed:
                 fail(path, f"line {number}: integration name {match.group(0)!r} outside the adapters")
+
+
+def word_count(path):
+    return len(path.read_text(encoding="utf-8").split())
+
+
+def check_budgets():
+    for path in START_SET:
+        if not path.is_file():
+            fail(path, "start-up file missing")
+            return
+    start = sum(word_count(path) for path in START_SET)
+    if start > START_SET_LIMIT:
+        fail(START_SET[0], f"start-up set has {start} words, budget {START_SET_LIMIT}")
+    texts = [
+        path for folder in ("skills", "agents")
+        for path in (PLUGIN / folder).rglob("*.md") if path != CODEX_ADAPTER
+    ]
+    total = sum(word_count(path) for path in texts)
+    if total > TOTAL_LIMIT:
+        fail(PLUGIN, f"skills, references and agents have {total} words, budget {TOTAL_LIMIT}")
+    if CODEX_ADAPTER.is_file() and word_count(CODEX_ADAPTER) > CODEX_ADAPTER_LIMIT:
+        fail(CODEX_ADAPTER, f"over the budget of {CODEX_ADAPTER_LIMIT} words")
 
 
 def check_adapters():
@@ -196,8 +395,6 @@ def check_links_and_refs(agents):
             file_part = target.split("#", 1)[0]
             if file_part and not (path.parent / file_part).exists():
                 fail(path, f"broken link {target}")
-        if path in FORBIDDEN_SKIP:
-            continue
         for name in AGENT_REF.findall(text):
             if name not in names:
                 fail(path, f"unknown agent or command orchestrator:{name}")
@@ -216,28 +413,65 @@ def check_manifests():
         fail(PLUGIN / "hooks" / "hooks.json", "PreToolUse hook missing")
 
 
-def role_table(path):
-    text = path.read_text(encoding="utf-8")
-    start = text.find("| Role | Light | Medium | Hard |")
-    if start == -1:
-        return None
+MODELS = "opus|sonnet|haiku"
+EFFORTS = "low|medium|high|xhigh"
+# `model / effort`; one known half is enough, so a misspelled or unknown other
+# half is compared (and refused) instead of being overlooked.
+MODEL_CELL = re.compile(
+    rf"\b(?:({MODELS})\s*/\s*(?!(?:{MODELS})\b)([a-z]+)"
+    rf"|(?!(?:{EFFORTS})\b)([a-z]+)\s*/\s*({EFFORTS}))\b"
+)
+
+
+def model_rows(text):
+    """`(agent names, model cells)` of every table row that states a model
+    with an effort."""
     rows = []
-    for line in text[start:].splitlines():
-        if not line.startswith("|"):
-            break
-        rows.append(line.strip())
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [re.sub(r"[`*]", "", c).lower() for c in line.strip().strip("|").split("|")]
+        # Only the pairs count: notes around them may be reworded or translated.
+        models = tuple(
+            " + ".join(" / ".join(filter(None, pair)) for pair in MODEL_CELL.findall(c))
+            for c in cells[1:] if MODEL_CELL.search(c)
+        )
+        if models:
+            rows.append((set(AGENT_REF.findall(cells[0])), models))
     return rows
 
 
+def role_table_errors(readme, reference):
+    """Rows of a user document that contradict the reference table. The n-th
+    row naming an agent is compared with the n-th reference row naming it (the
+    review row, then the re-review row); a row naming none may match any. A
+    document may drop or reword rows."""
+    known = model_rows(reference)
+    errors, seen = [], {}
+    for agents, models in model_rows(readme):
+        allowed = [other for _, other in known]
+        for agent in agents:
+            index = seen.get(agent, 0)
+            seen[agent] = index + 1
+            own = [other for names, other in known if agent in names]
+            allowed = [o for o in allowed if o in own[index:index + 1]]
+        if models not in allowed:
+            errors.append(" | ".join(models))
+    return errors
+
+
 def check_role_tables():
-    reference = PLUGIN / "skills" / "orchestrator" / "references" / "roles-and-models.md"
-    expected = role_table(reference)
-    if not expected:
+    reference = REFS / "roles-and-models.md"
+    text = reference.read_text(encoding="utf-8")
+    if "| Role | Light | Medium | Hard |" not in text:
         fail(reference, "role table missing")
         return
-    for path in (ROOT / "README.md", ROOT / "docs" / "spec.md"):
-        if role_table(path) != expected:
-            fail(path, "role table differs from roles-and-models.md")
+    documents = sorted([*ROOT.glob("README*.md"), *ROOT.glob("docs/**/*.md")])
+    if not any(model_rows(path.read_text(encoding="utf-8")) for path in documents):
+        fail(ROOT / "README.md", "no role and model table in the README or docs/")
+    for path in documents:
+        for row in role_table_errors(path.read_text(encoding="utf-8"), text):
+            fail(path, f"models differ from roles-and-models.md: {row}")
 
 
 def check_markers():
@@ -252,7 +486,7 @@ def check_markers():
     verdicts = ("APPROVE (<n> findings)", "REQUEST CHANGES (<n> findings)", "BLOCKED (<n> findings): <reason>")
     refs = PLUGIN / "skills" / "orchestrator" / "references"
     wanted = [
-        (ROOT / "README.md", [home, language, roles_rule]),
+        (ROOT / "README.md", ["Subagent orchestrator home:"]),
         (ROOT / "docs" / "spec.md", [home, runs, tasks, settings, language, roles_rule, *verdicts]),
         (PLUGIN / "skills" / "orchestrator" / "SKILL.md", [home, runs, tasks, settings, language]),
         (refs / "task-files.md", [home, runs, tasks, settings, "- Status:", "- Sessions:"]),
@@ -268,6 +502,12 @@ def check_markers():
         for needle in needles:
             if needle not in text:
                 fail(path, f"missing {needle!r}")
+    # The README is prose for people: hold it to short phrases.
+    readme = ROOT / "README.md"
+    text = " ".join(readme.read_text(encoding="utf-8").split())
+    for phrase in (r"own\s+language", r"custom\s+roles?"):
+        if not re.search(phrase, text, re.IGNORECASE):
+            fail(readme, f"missing a sentence matching {phrase!r}")
     template = refs / "task-files.md"
     if "Complexity class:" in template.read_text(encoding="utf-8"):
         fail(template, "state.md uses 'Complexity:', never 'Complexity class:'")
@@ -331,7 +571,18 @@ def check_context_hook():
 
 
 def main():
-    check_forbidden()
+    path = private_words_path()
+    try:
+        words = load_private_words(path)
+    except (OSError, UnicodeDecodeError):
+        print("private word list exists but cannot be read")
+        return 1
+    check_content(words)
+    # The other checks read text: stop here when a file cannot be read.
+    if any("not UTF-8 text" in error for error in errors):
+        print(mask("\n".join(errors), words))
+        return 1
+    check_budgets()
     check_stale_paths()
     check_adapters()
     agents = check_frontmatter()
@@ -345,9 +596,11 @@ def main():
     check_hook_scripts()
     check_context_hook()
     if errors:
-        print("\n".join(errors))
+        print(mask("\n".join(errors), words))
         print(f"\n{len(errors)} contract error(s)")
         return 1
+    checked = f"{len(words)} words" if words else "no local list, not checked"
+    print(f"private words: {checked}")
     print("contract OK")
     return 0
 
