@@ -521,10 +521,10 @@ def check_settings_example():
 
     path = REFS / "setup.md"
     text = path.read_text(encoding="utf-8")
-    section = text.find("## Schema, version 1")
+    section = text.find("## Schema, version 2")
     match = re.search(r"```json\n(.*?)\n```", text[section:], re.DOTALL) if section != -1 else None
     if not match:
-        fail(path, "settings example (```json block under '## Schema, version 1') missing")
+        fail(path, "settings example (```json block under '## Schema, version 2') missing")
     else:
         try:
             data = json.loads(match.group(1))

@@ -14,6 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "plugins/orchestrator/hooks/subagent-guard.py"
 HOOKS_JSON = ROOT / "plugins/orchestrator/hooks/hooks.json"
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HOOK.parent))
+import orchestrator_settings  # noqa: E402
+
 IMPLEMENTER = "orchestrator:implementer"
 SESSION = "sess-1111"
 
@@ -69,6 +73,13 @@ def settings_data(repo, instructions):
         "chat_language": "German",
         "saved": "2026-11-12",
     }
+
+
+def v2_data(repo, instructions, models=None):
+    """The version 2 form of `settings_data`, optionally with a tier map."""
+    data = orchestrator_settings.upgrade_settings(settings_data(repo, instructions))
+    data["models"]["claude-code"] = models
+    return data
 
 
 def write_run(home, key, run_id, status, sessions):
@@ -537,6 +548,55 @@ class CustomRoleTest(HomeFixture):
         self.assertEqual(decide(event), "allow")
 
 
+class TierTest(HomeFixture):
+    """Rule 9 with settings of version 2, and rule 6 with a newer version."""
+
+    def use(self, data):
+        before = self.settings.read_text(encoding="utf-8")
+        self.addCleanup(self.settings.write_text, before, encoding="utf-8")
+        self.settings.write_text(json.dumps(data), encoding="utf-8")
+
+    def role_call(self, model, effort="high"):
+        return self.agent(subagent_type="general-purpose", model=model, effort=effort,
+                          prompt=f"Instructions: {self.instructions}\nReview the diff.")
+
+    def test_default_tiers(self):
+        self.use(v2_data(self.repo, self.instructions))
+        self.assertEqual(decide(self.role_call("opus")), "allow")
+        self.assertEqual(decide(self.role_call("sonnet")), "deny")
+        self.assertIn("security-reviewer: model opus, effort high", reason(self.role_call("sonnet")))
+        self.assertEqual(decide(self.role_call("strong")), "deny")
+
+    def test_project_tiers(self):
+        self.use(v2_data(self.repo, self.instructions,
+                         {"strong": "fable", "standard": "sonnet", "light": "haiku"}))
+        self.assertEqual(decide(self.role_call("fable")), "allow")
+        self.assertEqual(decide(self.role_call("opus")), "deny")
+
+    def test_deeply_nested_settings_denied(self):
+        data = v2_data(self.repo, self.instructions)
+        text = json.dumps({**data, "claims": "@"}).replace('"@"', "[" * 1200 + "]" * 1200)
+        self.addCleanup(self.settings.write_text, self.settings.read_text(encoding="utf-8"), encoding="utf-8")
+        self.settings.write_text(text, encoding="utf-8")
+        self.assertEqual(decide(self.agent(subagent_type="orchestrator:planner", prompt="Plan.")), "deny")
+        write = {"tool_name": "Write", "session_id": SESSION,
+                 "tool_input": {"file_path": str(self.settings), "content": text}}
+        self.assertEqual(decide(write), "deny")
+
+    def test_inherited_tier_takes_no_model(self):
+        self.use(v2_data(self.repo, self.instructions, {"strong": None, "standard": "sonnet", "light": "haiku"}))
+        self.assertEqual(decide(self.role_call(None)), "allow")
+        self.assertEqual(decide(self.role_call(None, effort="low")), "deny")
+        self.assertEqual(decide(self.role_call("opus")), "deny")
+        self.assertIn("model left out (inherits)", reason(self.role_call("opus")))
+
+    def test_newer_version_denied_with_the_fix(self):
+        self.use({**v2_data(self.repo, self.instructions), "version": 3})
+        event = self.agent(subagent_type="orchestrator:planner", model="opus", prompt="Plan.")
+        self.assertEqual(decide(event), "deny")
+        self.assertIn("update the orchestrator plugin", reason(event))
+
+
 class SettingsWriteTest(HomeFixture):
     """Rule 11."""
 
@@ -560,6 +620,13 @@ class SettingsWriteTest(HomeFixture):
 
     def test_valid_write_allowed(self):
         self.assertEqual(decide(self.write(self.valid())), "allow")
+
+    def test_version_2_write(self):
+        good = v2_data(self.repo, self.instructions)
+        self.assertEqual(decide(self.write(good)), "allow")
+        event = self.write({**good, "claims": {"label": "a"}})
+        self.assertEqual(decide(event), "deny")
+        self.assertIn("claims: reserved", reason(event))
 
     def test_new_project_settings_validated(self):
         target = self.home / "projects" / "fresh" / "settings.json"

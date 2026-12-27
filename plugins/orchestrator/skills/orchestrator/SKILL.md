@@ -155,9 +155,9 @@ Details and checkpoints: [workflow.md](references/workflow.md). Brief contents:
 ## Custom roles
 
 They come from `custom_roles` in the settings; rules in
-[workflow.md](references/workflow.md), "Custom roles". Pass the role's `model`
-and `effort` on the `Agent` call and record it in `state.md` as `custom:<name>`.
-Hook points:
+[workflow.md](references/workflow.md), "Custom roles". Pass the model of the
+role's `tier` and its `effort` on the `Agent` call and record it in `state.md`
+as `custom:<name>`. Hook points:
 
 - `research`: after the scout; the planner gets the output.
 - `plan`: after `01-plan.md`, before the retell; retell its notes with the plan.
@@ -179,8 +179,8 @@ Hook points:
   checkpoints).
 - Address an existing subagent with `SendMessage` by its agent id recorded in
   `state.md`, never by name.
-- Pass `model` and `effort` explicitly on every `Agent` call and write them to
-  `state.md`. That is your route check. The hook denies a plugin agent call
+- Pass `model` and `effort` explicitly on every `Agent` call (the only exception:
+  setup.md, "Tiers") and write them to `state.md`. That is your route check. The hook denies a plugin agent call
   without `model`, and without the `Task directory:` line in the brief.
 - Write `settings.json` only with the Write tool and the whole file; the hook
   validates it and refuses subagents and Edit.

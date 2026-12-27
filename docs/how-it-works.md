@@ -118,7 +118,8 @@ Each cell shows model / effort.
 | Mechanics: tracker status/comments, running a given script (`general-purpose`) | haiku / low | haiku / low | haiku / low |
 | Orchestrator session itself | sonnet / medium (opus also fine) | | |
 
-Custom roles come from the settings, each with its own model and effort.
+Custom roles come from the settings, each with its own model tier and
+effort.
 
 ## Parallel tasks
 

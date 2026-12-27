@@ -27,9 +27,9 @@ retried.
 ## Custom roles
 
 Defined in the settings ([setup.md](setup.md)); the planner puts them in the
-task's role table. Both `model` and `effort` come from the settings and go on
-the `Agent` call. In `state.md` the role is `custom:<name>`, the goal is its
-phase. A role runs as `general-purpose` with its instruction file, or as the
+task's role table. The role's `tier` (its model: setup.md, "Tiers") and
+`effort` come from the settings and go on the `Agent` call. In `state.md` the
+role is `custom:<name>`, the goal is its phase. A role runs as `general-purpose` with its instruction file, or as the
 agent type the settings name. Each brief carries the absolute instruction path.
 
 Read-only roles (`writes: false`, the default) write only

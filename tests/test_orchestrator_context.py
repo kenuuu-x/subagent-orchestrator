@@ -14,6 +14,10 @@ HOOK = ROOT / "plugins/orchestrator/hooks/orchestrator-context.py"
 HOOKS_JSON = ROOT / "plugins/orchestrator/hooks/hooks.json"
 SESSION = "sess-ctx-1"
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HOOK.parent))
+import orchestrator_settings  # noqa: E402
+
 
 def settings_data(repo, instructions):
     return {
@@ -111,6 +115,22 @@ class ContextTest(unittest.TestCase):
         self.assertIn('roles off: "tester, scout"', lines[1])
         self.assertIn('custom roles: "security-reviewer opus/high review"', lines[1])
         self.assertNotIn("Run file", text)
+
+    def test_version_2_shows_the_model_of_the_tier(self):
+        old = self.run_hook(self.start("compact"))
+        data = orchestrator_settings.upgrade_settings(json.loads(self.settings.read_text(encoding="utf-8")))
+        self.settings.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(self.run_hook(self.start("compact")), old)
+        for model, shown in (("fable", "fable"), (None, "inherit")):
+            data["models"]["claude-code"] = {"strong": model, "standard": "sonnet", "light": "haiku"}
+            self.settings.write_text(json.dumps(data), encoding="utf-8")
+            self.assertIn(f'"security-reviewer {shown}/high review"', self.run_hook(self.prompt()))
+
+    def test_newer_version_reported(self):
+        self.edit_settings(version=3)
+        text = self.run_hook(self.prompt())
+        self.assertIn("is invalid", text)
+        self.assertIn("update the orchestrator plugin", text)
 
     def test_inactive_session_gets_nothing(self):
         self.assertIsNone(self.run_hook(self.prompt(session="sess-other")))

@@ -39,9 +39,13 @@ Paths in the table are relative to `plugins/orchestrator/`; `references/` means
   runs only the git mechanics that touch no code.
 - No code before an explicit approval of the plan. The diff stays uncommitted
   until the review is clean. Merge only on the human's explicit request.
-- Model names are aliases only: `opus`, `sonnet`, `haiku` (no version numbers).
+- Model names in the texts are aliases only: `opus`, `sonnet`, `haiku` (no
+  version numbers). The settings name tiers (`strong`, `standard`, `light`);
+  `resolve_model` in `hooks/orchestrator_settings.py` is the only place where
+  code turns a tier into a model, and a project may map a tier itself.
   Effort values: `low`, `medium`, `high`, `xhigh`. Both are passed on every
-  `Agent` call; agent files set neither.
+  `Agent` call (only a custom role whose tier is `null` gets no model); agent
+  files set neither.
 - Code hosting and issue tracking go through adapters, one short file per
   integration with fixed headings. The flow text and the `pull-request` skill
   stay host-neutral.
@@ -138,7 +142,8 @@ they are read by path.
 - Project directory: `<home>/projects/<project-key>/`, the key from the name of
   the main checkout directory.
 - Settings file: `<home>/projects/<project-key>/settings.json`, schema version
-  1, strict JSON. Custom role instructions:
+  2, strict JSON. A version 1 file is upgraded in memory and never rewritten
+  without a change by the human. Custom role instructions:
   `<home>/projects/<project-key>/roles/<name>.md`.
 - Run file, one per run: `<home>/projects/<project-key>/runs/<run-id>.md`, run
   id `<YYYYMMDD-HHMM>`. Its `- Run id:`, `- Status: active|finished` and

@@ -25,8 +25,11 @@ Rules, checked in this order:
 8. `orchestrator:scout`, `orchestrator:tester` and
    `orchestrator:visual-checker` are denied when switched off in `roles_off`.
 9. A custom role call (its instruction path in the prompt, or a configured
-   non-general-purpose `agent_type` as `subagent_type`) needs the configured
-   `model`, and the configured `effort` when the call carries `effort`.
+   non-general-purpose `agent_type` as `subagent_type`) needs the model of the
+   configured `tier` (`resolve_model`; no `model` when the tier inherits), and
+   the configured `effort` when the call carries `effort`. Without a
+   `Task directory:` line the settings are found from cwd, in any session of
+   that repository, also outside a run.
    Broken settings found from cwd (no `Task directory:` line) deny only a
    matching custom role call or a call from a session listed in an active run.
 10. One writer per worktree: an `orchestrator:implementer` or
@@ -64,7 +67,10 @@ Details:
 - Rule 7 reads the first `- Status:`, `- Sessions:` and `- Run id:` lines of a
   run file, over every project of the brief's home and of the cwd home;
   placeholders such as `<session id>` are ignored.
+- Rules 6 and 11 accept settings of version 1 and 2. `load_settings` gives
+  every other rule the version 2 shape; the file is never rewritten.
 - Rule 9: with several matched roles one fitting model/effort pair is enough.
+  Models are compared by family, so `opus` fits a full `claude-opus-*` id.
   Broken settings found through `Task directory:` always deny; found through
   cwd they also deny when the raw JSON still matches a custom role.
 - Rule 10 reads the session's `subagents/agent-<id>.meta.json` (`finished:
@@ -402,7 +408,7 @@ def clock(stamp):
 
 def model_family(model):
     model = model.lower()
-    for family in ("opus", "sonnet", "haiku"):
+    for family in ("opus", "sonnet", "haiku", "fable"):
         if model == family or (model.startswith("claude-") and family in model):
             return family
     return model
@@ -437,6 +443,12 @@ def settings_for_call(event, prompt):
         "home": home,
         "via_cwd": task is None,
     }
+
+
+def role_model(data, role):
+    """Family of the model that the settings give a custom role; "" when the
+    role inherits the model of the session."""
+    return model_family(settings_lib.resolve_model(data, role["tier"]) or "")
 
 
 def matching_roles(data, subagent_type, prompt):
@@ -487,13 +499,16 @@ def check_custom_role(event, tool_input, subagent_type, prompt):
     effort = str(tool_input.get("effort") or "").lower()
     fitting = [
         r for r in matched
-        if model == r.get("model") and (not has_effort or effort == r.get("effort"))
+        if model == role_model(data, r) and (not has_effort or effort == r.get("effort"))
     ]
     if not fitting:
-        wanted = ", ".join(f"{r.get('name')}: model {r.get('model')}, effort {r.get('effort')}" for r in matched)
+        wanted = ", ".join(
+            f"{r['name']}: model {settings_lib.resolve_model(data, r['tier']) or 'left out (inherits)'}, "
+            f"effort {r['effort']}" for r in matched
+        )
         deny(
             f"A custom role call must use the model and effort from {path} ({wanted}). "
-            "Pass both explicitly on the Agent call."
+            "Pass both explicitly on the Agent call, except a model marked as left out."
         )
     # Rule 10.
     writers = [r for r in fitting if r.get("writes") is True]
@@ -564,7 +579,7 @@ def check_settings_write(event, tool):
         deny(f"Do not {tool} {target}: rewrite the whole file with Write, so the hook can validate it.")
     try:
         data = json.loads(str(tool_input.get("content") or ""))
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         deny(f"The new {target} is not valid JSON ({error}). Write one JSON object as setup.md describes.")
     errors = settings_lib.validate_settings(data) or settings_lib.check_instruction_paths(data)
     if errors:
@@ -581,7 +596,7 @@ def written_home_named(project, tool_input):
         return True
     try:
         data = json.loads(str(tool_input.get("content") or ""))
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
     repo = data.get("repo") if isinstance(data, dict) else None
     return isinstance(repo, str) and settings_lib.repo_names_home(project, repo)

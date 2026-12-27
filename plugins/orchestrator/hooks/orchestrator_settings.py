@@ -7,8 +7,13 @@ Keep this module and those two files in step.
 - `find_home(cwd)`: the work home.
 - `main_checkout(path)`: the main checkout of the repository that holds `path`.
 - `project_key(repo)`, `project_dir(home, repo)`: the project lookup.
-- `load_settings(project_dir)`: `(settings, errors)`.
-- `validate_settings(data)`: the pure schema check (no file system access).
+- `load_settings(project_dir)`: `(settings, errors)`, always in the version 2
+  shape; a version 1 file is upgraded in memory and never rewritten.
+- `validate_settings(data)`: the pure schema check of version 1 or 2 (no file
+  system access).
+- `upgrade_settings(data)`: a valid version 1 object in the version 2 shape.
+- `resolve_model(settings, tier, runtime)`: the only place where a tier name
+  becomes a model name.
 - `check_instruction_paths(data)`: the separate existence check.
 - `active_runs(home, session_id)`: the active run files that list a session.
 - `task_dir_from_brief(prompt)`: the `Task directory:` line of a brief.
@@ -20,6 +25,7 @@ Keep this module and those two files in step.
 - `brief_line(prompt, label)`: a standalone `<label>: <value>` line.
 """
 
+import copy
 import json
 import os
 import re
@@ -44,20 +50,74 @@ TASK_DIR_LINE = re.compile(
 TASK_DIR_LAYOUT = re.compile(r"^(/.+)/projects/([^/]+)/tasks/([^/]+)/?$")
 RUN_LINE = re.compile(r"^[ \t]*-[ \t]*(Status|Sessions|Run id):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
-TOP_KEYS = ("version", "repo", "tracker", "code_host", "roles_off", "custom_roles", "chat_language", "saved")
-TRACKER_KEYS = ("type", "name", "access", "mcp_server", "mode", "statuses")
+VERSION = 2
+TOP_KEYS_V1 = ("version", "repo", "tracker", "code_host", "roles_off", "custom_roles", "chat_language", "saved")
+TOP_KEYS = (
+    "version", "repo", "tracker", "code_host", "host_client", "merge_method", "models", "roles_off",
+    "custom_roles", "max_writers", "pr_size", "naming", "fix_findings", "report_sections", "claims",
+    "chat_language", "saved",
+)
+TRACKER_KEYS_V1 = ("type", "name", "access", "mcp_server", "mode", "statuses")
+TRACKER_KEYS = TRACKER_KEYS_V1 + ("status_kind",)
 STATUS_KEYS = ("start", "review", "done")
-ROLE_KEYS = ("name", "agent_type", "instructions", "phase", "writes", "model", "effort")
+STATUS_KINDS = ("workflow", "label")
+ROLE_KEYS_V1 = ("name", "agent_type", "instructions", "phase", "writes", "model", "effort")
+ROLE_KEYS = ("name", "agent_type", "instructions", "phase", "writes", "tier", "effort")
 TRACKER_TYPES = ("none", "github-issues", "jira", "linear", "yandex-tracker", "other")
 ACCESS = ("gh", "mcp", "none")
 MODES = ("read-only", "automate")
 CODE_HOSTS = ("github", "gitlab", "none")
+CLIENT_KEYS = ("kind", "command", "mcp_server", "instructions")
+CLIENT_KINDS = ("cli", "mcp", "command", "none")
+MERGE_METHODS = ("merge", "squash", "rebase")
 OPTIONAL_ROLES = ("scout", "tester", "visual-checker")
 PLUGIN_ROLES = ("scout", "planner", "implementer", "reviewer", "tester", "visual-checker")
 GENERAL_PURPOSE = "general-purpose"
-PHASES = ("research", "plan", "review", "publish", "implementation")
-MODELS = ("opus", "sonnet", "haiku")
+PHASES_V1 = ("research", "plan", "review", "publish", "implementation")
+PHASES = ("research", "plan", "review", "publish", "merge", "implementation")
 EFFORTS = ("low", "medium", "high", "xhigh")
+MAX_WRITERS = 6
+SIZE_KEYS = ("limit", "test_globs")
+NAMING_KEYS = ("branch", "worktree")
+FIX_FINDINGS = ("blocking", "all")
+REPORT_KEYS = ("pr", "chat")
+HEADING_LIMIT = 80
+TEXT_LIMIT = 200
+
+CLAUDE_CODE = "claude-code"
+RUNTIMES = (CLAUDE_CODE, "codex")
+TIERS = ("strong", "standard", "light")
+# Adapter defaults. A runtime or a tier without an entry inherits the model of
+# the session.
+DEFAULT_MODELS = {CLAUDE_CODE: {"strong": "opus", "standard": "sonnet", "light": "haiku"}}
+# The `model` values of a version 1 custom role.
+TIER_OF_V1_MODEL = {"opus": "strong", "sonnet": "standard", "haiku": "light"}
+# The Agent tool takes a model alias on a call, not a full id or `inherit`.
+CLAUDE_CODE_ALIASES = ("opus", "sonnet", "haiku", "fable")
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,199}")
+
+PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
+BRANCH_FIELDS = ("type", "task_id", "issue", "slug")
+WORKTREE_FIELDS = BRANCH_FIELDS + ("repo_parent", "repo_name", "branch")
+SAMPLE_TASK = {"type": "feat", "task_id": "abc-123", "issue": "123", "slug": "sample"}
+# What git refuses in a branch name (git check-ref-format).
+BAD_BRANCH = re.compile(r"[\s~^:?*\[\\\x00-\x1f\x7f]|\.\.|@\{|//|^[-/]|(?:^|/)\.|[/.]$|\.lock(?:/|$)")
+CREDENTIAL = re.compile(
+    # A URL with a login; the bare `git` user of an SSH address is fine.
+    r"(?i:https?:/{2}[^/\s@]+@|:/{2}[^/\s:@]*:[^/\s@]+@)"
+    r"|(?i:(?:^|[?&;#\s(\"'`])-{0,2}(?:\w[\w-]*[_-])?(?:token|password|passwd|secret|api[_-]?key)=[^\s&]{6})"
+    # Token shapes: case-sensitive, at a word start, with a mixed body where
+    # the prefix alone could start an ordinary name.
+    r"|(?<![\w-])(?:gh[pousr]_[A-Za-z0-9]{30}|github_pat_\w{30}|glpat-(?=[\w.-]*\d)[\w-]{20}"
+    r"|sk-ant-[a-z]+\d\d-[\w-]{20}|sk-(?=\w*\d)[A-Za-z0-9]{32}"
+    r"|sk-(?:proj|svcacct|admin)-(?=[\w-]*\d)(?=[\w-]*[A-Z])[\w-]{32}"
+    r"|xox[abeprs]-\d[\w-]{10}|AKIA[0-9A-Z]{16}(?![\w-])|AIza[\w-]{35}(?![\w-])"
+    r"|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.)"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY"
+)
+MAX_DEPTH = 8  # more than any valid file has
+# Literal parts of a template end up in paths, names and shell commands.
+SHELL_CHARACTERS = re.compile(r"[$`\"'\\;&|<>()*?!#~\[\]]")
 ROLE_NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -236,7 +296,7 @@ def _parse(path):
             return json.load(handle), None
     except OSError as error:
         return None, f"{path}: cannot read ({error.strerror or error})"
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         return None, f"{path}: not valid JSON ({error})"
 
 
@@ -245,8 +305,10 @@ def settings_path(project):
 
 
 def load_settings(project):
-    """`(settings, errors)`. `settings` is None when the file is missing or
-    cannot be parsed; `errors` is empty only for a valid file."""
+    """`(settings, errors)`. `errors` is empty only for a valid file, and
+    `settings` then has the version 2 shape, whatever version the file has. The
+    file itself is never changed. `settings` is None when the file is missing or
+    cannot be parsed, and the raw content when it breaks the schema."""
     path = settings_path(project)
     if not os.path.exists(path):
         return None, [f"{path}: missing"]
@@ -255,8 +317,49 @@ def load_settings(project):
         return None, [error]
     errors = validate_settings(data)
     if not errors:
+        data = upgrade_settings(data)
         errors = check_instruction_paths(data)
     return data, errors
+
+
+def upgrade_settings(data):
+    """A valid settings object in the version 2 shape. The added values keep the
+    behaviour of version 1. The input is not changed."""
+    data = copy.deepcopy(data)
+    if data["version"] == VERSION:
+        return data
+    tracker = data["tracker"]
+    kind = None
+    if tracker["statuses"] is not None:
+        kind = "label" if tracker["type"] == "github-issues" else "workflow"
+    for role in data["custom_roles"]:
+        role["tier"] = TIER_OF_V1_MODEL[role.pop("model")]
+    data.update({
+        "version": VERSION,
+        "tracker": {**tracker, "status_kind": kind},
+        "host_client": {
+            "kind": "none" if data["code_host"] == "none" else "cli",
+            "command": None, "mcp_server": None, "instructions": None,
+        },
+        "merge_method": None,
+        "models": {runtime: None for runtime in RUNTIMES},
+        "max_writers": 3,
+        "pr_size": {"limit": 1000, "test_globs": []},
+        "naming": {"branch": None, "worktree": None},
+        "fix_findings": "blocking",
+        "report_sections": {"pr": [], "chat": []},
+        "claims": None,
+    })
+    return {key: data[key] for key in TOP_KEYS}
+
+
+def resolve_model(settings, tier, runtime=CLAUDE_CODE):
+    """The model name of `tier` for `runtime`: the `models` setting, else the
+    adapter default. None means: inherit the model of the session."""
+    chosen = settings["models"][runtime]
+    if chosen is None:
+        chosen = DEFAULT_MODELS.get(runtime, {})
+    return chosen.get(tier)
 
 
 # ---------------------------------------------------------------- schema
@@ -310,26 +413,93 @@ def _text_or_null(value, required, where, why, errors):
         errors.append(f"{where}: must be null {why}")
 
 
+def _is_line(value, limit=TEXT_LIMIT):
+    """Non-empty text on one line, without control or invisible characters
+    (the two joiners that some scripts need are fine)."""
+    return (
+        _is_text(value) and len(value) <= limit
+        and not any(
+            unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") and c not in "\u200c\u200d" for c in value
+        )
+    )
+
+
+def _object(value, keys, where, errors):
+    """True when `value` is an object; its keys are checked too."""
+    if not isinstance(value, dict):
+        errors.append(f"{where}: must be an object")
+        return False
+    _exact_keys(value, keys, where + ".", errors)
+    return True
+
+
+def _version_error(data):
+    if "version" not in data:
+        return f"version: required (the integer {VERSION} for a new file)"
+    version = data["version"]
+    if type(version) is int and version > VERSION:
+        return (
+            f"version: {version} is newer than this plugin knows (1 to {VERSION}); "
+            "update the orchestrator plugin and keep this file"
+        )
+    if type(version) is not int or version < 1:
+        # Never print a text: it could be a misplaced credential.
+        shown = type(version).__name__ if isinstance(version, (str, list, dict)) else version
+        return f"version: must be the integer 1 or {VERSION}, not {shown}"
+    return None
+
+
+def _content_errors(data, credentials):
+    """Checks before the schema, without recursion: a nesting that no valid
+    file has and, with `credentials`, each place that looks like a credential
+    (named, its value never printed)."""
+    errors, todo = [], [(data, "", 0)]
+    while todo:
+        value, where, depth = todo.pop()
+        if depth > MAX_DEPTH:
+            return [f"settings: nested deeper than {MAX_DEPTH} levels"]
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if credentials and CREDENTIAL.search(key):
+                    errors.append(f"{where or 'settings'}: a key looks like a credential; remove it")
+                else:
+                    todo.append((item, f"{where}.{key}" if where else key, depth + 1))
+        elif isinstance(value, list):
+            todo.extend((item, f"{where}[{index}]", depth + 1) for index, item in enumerate(value))
+        elif credentials and isinstance(value, str) and CREDENTIAL.search(value):
+            errors.append(f"{where}: looks like a credential; remove it, logins stay in the client itself")
+    return sorted(errors)
+
+
 def validate_settings(data):
-    """Pure schema check of setup.md, version 1. Returns a list of errors."""
+    """Pure schema check of setup.md. Version 1 keeps exactly its own rules.
+    Returns a list of errors; a credential or an unknown version is reported
+    alone, because the other checks would print values or make no sense."""
     if not isinstance(data, dict):
         return ["settings: must be one JSON object"]
-    errors = []
-    _exact_keys(data, TOP_KEYS, "", errors)
-    if "version" in data and (type(data["version"]) is not int or data["version"] != 1):
-        errors.append(f"version: must be the integer 1, not {data['version']!r}")
+    errors = _content_errors(data, credentials=False)
+    error = None if errors else _version_error(data)
+    if errors or error:
+        return errors or [error]
+    first = data["version"] == 1
+    errors = _content_errors(data, credentials=not first)
+    if errors:
+        return errors
+    _exact_keys(data, TOP_KEYS_V1 if first else TOP_KEYS, "", errors)
     if "repo" in data:
         repo = data["repo"]
         if not _is_text(repo) or not repo.startswith("/"):
             errors.append(f"repo: must be the absolute path of the main checkout, not {repo!r}")
     if "tracker" in data:
-        _validate_tracker(data["tracker"], errors)
+        _validate_tracker(data["tracker"], errors, first)
     if "code_host" in data:
         _enum(data["code_host"], CODE_HOSTS, "code_host", errors)
     if "roles_off" in data:
         _validate_roles_off(data["roles_off"], errors)
     if "custom_roles" in data:
-        _validate_custom_roles(data["custom_roles"], errors)
+        _validate_custom_roles(data["custom_roles"], errors, first)
+    if not first:
+        _validate_added_keys(data, errors)
     if "chat_language" in data and not _is_language(data["chat_language"]):
         errors.append(
             "chat_language: a language name of at most 40 characters (letters, spaces, "
@@ -348,11 +518,153 @@ def validate_settings(data):
     return errors
 
 
-def _validate_tracker(tracker, errors):
-    if not isinstance(tracker, dict):
-        errors.append("tracker: must be an object")
+def _validate_added_keys(data, errors):
+    """The top-level keys that version 2 adds. A missing key is already
+    reported."""
+    if "host_client" in data:
+        _validate_client(data["host_client"], data.get("code_host"), errors)
+    if data.get("merge_method") is not None:
+        _enum(data["merge_method"], MERGE_METHODS, "merge_method", errors)
+    if "models" in data:
+        _validate_models(data["models"], errors)
+    if "max_writers" in data:
+        writers = data["max_writers"]
+        if type(writers) is not int or not 1 <= writers <= MAX_WRITERS:
+            errors.append(f"max_writers: must be an integer from 1 to {MAX_WRITERS}, not {_short(writers)}")
+    if "pr_size" in data and _object(data["pr_size"], SIZE_KEYS, "pr_size", errors):
+        limit = data["pr_size"].get("limit")
+        if limit is not None and (type(limit) is not int or limit < 1):
+            errors.append(f"pr_size.limit: must be a positive integer or null, not {_short(limit)}")
+        for where, glob in _unique_lines(data["pr_size"], "test_globs", "pr_size.", TEXT_LIMIT, errors):
+            if glob.startswith("/") or ".." in glob.split("/"):
+                errors.append(f"{where}: must be relative to the repository root, not {_short(glob)}")
+    if "naming" in data:
+        _validate_naming(data["naming"], data.get("repo"), errors)
+    if "fix_findings" in data:
+        _enum(data["fix_findings"], FIX_FINDINGS, "fix_findings", errors)
+    if "report_sections" in data and _object(data["report_sections"], REPORT_KEYS, "report_sections", errors):
+        for key in REPORT_KEYS:
+            _unique_lines(data["report_sections"], key, "report_sections.", HEADING_LIMIT, errors)
+    if data.get("claims") is not None:
+        errors.append("claims: reserved for a later version, must be null")
+
+
+def _unique_lines(parent, key, prefix, limit, errors):
+    """Checks an array of unique one-line texts; `(where, text)` of the good
+    ones."""
+    if key not in parent:
+        return []
+    items, good, seen = parent[key], [], set()
+    if not isinstance(items, list):
+        errors.append(f"{prefix}{key}: must be an array")
+        return []
+    for index, item in enumerate(items):
+        where = f"{prefix}{key}[{index}]"
+        if not _is_line(item, limit):
+            errors.append(f"{where}: one line of 1 to {limit} characters is required")
+        elif item in seen:
+            errors.append(f"{where}: duplicate {_short(item)}")
+        else:
+            seen.add(item)
+            good.append((where, item))
+    return good
+
+
+def _validate_client(client, code_host, errors):
+    if not _object(client, CLIENT_KEYS, "host_client", errors):
         return
-    _exact_keys(tracker, TRACKER_KEYS, "tracker.", errors)
+    kind = client.get("kind")
+    if not _enum(kind, CLIENT_KINDS, "host_client.kind", errors):
+        return
+    if code_host in CODE_HOSTS and (kind == "none") != (code_host == "none"):
+        errors.append("host_client.kind: none and code_host none go together")
+    if "mcp_server" in client:
+        why = "when kind is mcp" if kind == "mcp" else "unless kind is mcp"
+        _text_or_null(client["mcp_server"], kind == "mcp", "host_client.mcp_server", why, errors)
+    for key, optional in (("command", ()), ("instructions", ("mcp",))):
+        path, where = client.get(key), f"host_client.{key}"
+        if key not in client or (path is None and kind in optional):
+            continue
+        if kind != "command" and kind not in optional:
+            _text_or_null(path, False, where, f"when kind is {kind}", errors)
+        elif not _is_line(path, 4096) or not path.startswith("/"):
+            errors.append(f"{where}: an absolute path is required when kind is {kind}, not {_short(path)}")
+
+
+def _validate_models(models, errors):
+    if not _object(models, RUNTIMES, "models", errors):
+        return
+    for runtime in RUNTIMES:
+        tiers, where = models.get(runtime), f"models.{runtime}"
+        if tiers is None or not _object(tiers, TIERS, where, errors):
+            continue
+        for tier in TIERS:
+            model = tiers.get(tier)
+            if runtime == CLAUDE_CODE:
+                if model is not None and model not in CLAUDE_CODE_ALIASES:
+                    errors.append(
+                        f"{where}.{tier}: must be one of the aliases {', '.join(CLAUDE_CODE_ALIASES)}, "
+                        f"or null to leave the model out of the call, not {_short(model)}"
+                    )
+            elif model is not None and not (isinstance(model, str) and MODEL_ID.fullmatch(model)):
+                errors.append(f"{where}.{tier}: must be a model name or null, not {_short(model)}")
+
+
+def _render(template, values):
+    return PLACEHOLDER.sub(lambda match: values[match.group(1)], template)
+
+
+def _template_ok(template, fields, where, errors):
+    """One line, known placeholders only, and different for every task."""
+    if not _is_line(template):
+        errors.append(f"{where}: one line of 1 to {TEXT_LIMIT} characters or null is required")
+        return False
+    used = PLACEHOLDER.findall(template)
+    unknown = [name for name in used if name not in fields]
+    if unknown or re.search(r"[{}]", PLACEHOLDER.sub("", template)):
+        errors.append(f"{where}: use only the placeholders " + ", ".join("{%s}" % f for f in fields))
+        return False
+    if SHELL_CHARACTERS.search(PLACEHOLDER.sub("", template)):
+        errors.append(f"{where}: must not contain quotes, wildcards or other shell characters")
+        return False
+    if not ("task_id" in used or "branch" in used or {"issue", "slug"} <= set(used)):
+        errors.append(f"{where}: must contain {{task_id}}, or both {{issue}} and {{slug}}")
+        return False
+    return True
+
+
+def _validate_naming(naming, repo, errors):
+    if not _object(naming, NAMING_KEYS, "naming", errors):
+        return
+    branch, worktree = naming.get("branch"), naming.get("worktree")
+    sample = "feat/abc-123"
+    if branch is not None:
+        if not _template_ok(branch, BRANCH_FIELDS, "naming.branch", errors):
+            return
+        sample = _render(branch, SAMPLE_TASK)
+        if BAD_BRANCH.search(sample):
+            errors.append(f"naming.branch: gives {_short(sample)}, which is not a valid branch name")
+    if worktree is None or not _template_ok(worktree, WORKTREE_FIELDS, "naming.worktree", errors):
+        return
+    if not _is_text(repo) or not repo.startswith("/"):
+        return  # reported at repo
+    repo = "/" + os.path.normpath(repo).lstrip("/")
+    path = _render(worktree, {
+        **SAMPLE_TASK, "branch": sample,
+        "repo_parent": os.path.dirname(repo), "repo_name": os.path.basename(repo),
+    })
+    if not path.startswith("/") or ".." in path.split("/"):
+        errors.append("naming.worktree: must give an absolute path without '..'")
+        return
+    # Compared without case: the file system may ignore it.
+    path = "/" + os.path.normpath(path).lstrip("/")
+    if (path + "/").casefold().startswith(repo.rstrip("/").casefold() + "/"):
+        errors.append("naming.worktree: must give a path outside the repository")
+
+
+def _validate_tracker(tracker, errors, first):
+    if not _object(tracker, TRACKER_KEYS_V1 if first else TRACKER_KEYS, "tracker", errors):
+        return
     kind = tracker.get("type")
     kind_ok = _enum(kind, TRACKER_TYPES, "tracker.type", errors)
     if "name" in tracker and kind_ok:
@@ -381,6 +693,11 @@ def _validate_tracker(tracker, errors):
                         errors.append(f"tracker.statuses.{key}: a non-empty status name is required")
         elif statuses is not None:
             errors.append("tracker.statuses: must be null unless mode is automate")
+    if not first and "status_kind" in tracker and mode_ok:
+        if mode == "automate":
+            _enum(tracker["status_kind"], STATUS_KINDS, "tracker.status_kind", errors)
+        elif tracker["status_kind"] is not None:
+            errors.append("tracker.status_kind: must be null unless mode is automate")
 
 
 def _validate_roles_off(roles_off, errors):
@@ -396,7 +713,7 @@ def _validate_roles_off(roles_off, errors):
             seen.add(item)
 
 
-def _validate_custom_roles(roles, errors):
+def _validate_custom_roles(roles, errors, first):
     if not isinstance(roles, list):
         errors.append("custom_roles: must be an array")
         return
@@ -406,7 +723,7 @@ def _validate_custom_roles(roles, errors):
         if not isinstance(role, dict):
             errors.append(f"{where}: must be an object")
             continue
-        _exact_keys(role, ROLE_KEYS, where + ".", errors)
+        _exact_keys(role, ROLE_KEYS_V1 if first else ROLE_KEYS, where + ".", errors)
         name = role.get("name")
         if not isinstance(name, str) or not ROLE_NAME.fullmatch(name):
             errors.append(f"{where}.name: {name!r} is not kebab-case")
@@ -437,21 +754,37 @@ def _validate_custom_roles(roles, errors):
             else:
                 paths.add(path)
         phase = role.get("phase")
-        phase_ok = _enum(phase, PHASES, where + ".phase", errors)
+        phases = PHASES_V1 if first else PHASES
+        phase_ok = _enum(phase, phases, where + ".phase", errors)
         writes = role.get("writes")
         if not isinstance(writes, bool):
             errors.append(f"{where}.writes: must be true or false")
         elif phase_ok and writes and phase != "implementation":
             errors.append(f"{where}.writes: true requires phase implementation")
         elif phase_ok and not writes and phase == "implementation":
-            errors.append(f"{where}.writes: false requires phase research, plan, review or publish")
-        _enum(role.get("model"), MODELS, where + ".model", errors)
+            read_only = [p for p in phases if p != "implementation"]
+            errors.append(
+                f"{where}.writes: false requires phase {', '.join(read_only[:-1])} or {read_only[-1]}"
+            )
+        if first:
+            _enum(role.get("model"), tuple(TIER_OF_V1_MODEL), where + ".model", errors)
+        else:
+            _enum(role.get("tier"), TIERS, where + ".tier", errors)
         _enum(role.get("effort"), EFFORTS, where + ".effort", errors)
 
 
 def check_instruction_paths(data):
-    """Existence check of the custom roles' instruction files."""
+    """Existence check of the files that valid settings name: the instruction
+    files of the custom roles, and the command and instructions of the host
+    client."""
     errors = []
+    client = data.get("host_client") if isinstance(data, dict) else None
+    if isinstance(client, dict):
+        command, text = client.get("command"), client.get("instructions")
+        if _is_text(command) and not (os.path.isfile(command) and os.access(command, os.X_OK)):
+            errors.append(f"host_client.command: {command} is not an executable file")
+        if _is_text(text) and not os.path.isfile(text):
+            errors.append(f"host_client.instructions: file {text} does not exist")
     roles = data.get("custom_roles") if isinstance(data, dict) else None
     for index, role in enumerate(roles if isinstance(roles, list) else []):
         path = role.get("instructions") if isinstance(role, dict) else None

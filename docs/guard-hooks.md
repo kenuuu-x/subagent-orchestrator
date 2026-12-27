@@ -45,8 +45,8 @@ it refuses an action, it gives the reason and says how to fix it.
 
 ### Custom roles
 
-- A custom role runs on the model from your settings. The effort is checked when
-  the call names one.
+- A custom role runs on the model that your settings give its tier. The effort
+  is checked when the call names one.
 - A read-only custom role can write only inside its task directory.
 - If a role uses your own agent type, its model is checked in every session in
   that repository, also outside a run.
