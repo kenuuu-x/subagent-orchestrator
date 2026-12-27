@@ -54,8 +54,44 @@ project's settings names that home (`repo_names_home`). Any other home is
 denied for `orchestrator:*` calls and ignored (cwd lookup instead) for other
 calls.
 
-Any unexpected error allows the call: the hook must never break the session.
-Every known bad state is an explicit deny with a reason that says how to fix it.
+Details:
+
+- Order for an `orchestrator:*` call: rules 4, 2, 5, 6, 7, 8 and, for an
+  implementer or a tester, 10.
+- Rule 3 also accepts the bare type `visual-checker`.
+- Rule 5: the path is absolute (`~` is not expanded); a bullet and backticks
+  are accepted. The deny reason names the cwd and the hook's home.
+- Rule 7 reads the first `- Status:`, `- Sessions:` and `- Run id:` lines of a
+  run file, over every project of the brief's home and of the cwd home;
+  placeholders such as `<session id>` are ignored.
+- Rule 9: with several matched roles one fitting model/effort pair is enough.
+  Broken settings found through `Task directory:` always deny; found through
+  cwd they also deny when the raw JSON still matches a custom role.
+- Rule 10 reads the session's `subagents/agent-<id>.meta.json` (`finished:
+  true` once done) and its transcript; the caller itself does not count, the
+  tester does. A subagent idle for longer than the limit, for example after a
+  crash, no longer blocks. The deny reason gives the last activity and the time
+  the lock ends, as local times.
+- Rule 11 does not touch other `settings.json` files. Rule 12 runs after it.
+- Deny format: JSON on stdout, `hookSpecificOutput` with `hookEventName`,
+  `permissionDecision: deny` and `permissionDecisionReason`.
+
+Not enforced:
+
+- the model a subagent really runs on (the route check in `state.md` and the
+  reviewer's finding stand in);
+- that a `Sessions` entry is genuine (it is a link, not a proof);
+- a settings file changed through `Bash`, and `Bash` writes of a read-only
+  custom role; the orchestrator is told to write settings only with `Write`;
+- rule 12 without `agent_id` in the event;
+- after a resume of the orchestrator session the old subagent cannot be
+  stopped: wait for the time in the deny reason, or ask the human;
+- writers started in one assistant message: the orchestrator starts one writer
+  per message.
+
+Any unexpected error, or a failed import of the settings module (rules 5-12 are
+then skipped), allows the call: the hook must never break the session. Every
+known bad state is an explicit deny with a reason that says how to fix it.
 """
 
 import json

@@ -18,6 +18,13 @@ an orchestrator run into the context.
 - Every value from the settings or the run file is quoted data: control
   characters and whitespace collapsed to one space, length capped.
 
+Limits: 60 characters for a name, 200 for a path or an error, 300 for a role
+list, five task directories (rows whose phase is not `done`). With several
+active runs of one session the last by project and run name is used. A prompt
+of an unlisted session gets only the bootstrap line, and only for that command.
+Invalid settings: the lines give the first error and point to
+`/orchestrator:setup`.
+
 Any error injects nothing: the hook must never break the session.
 """
 
