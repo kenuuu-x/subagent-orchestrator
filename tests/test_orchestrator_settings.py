@@ -517,7 +517,8 @@ class UpgradeTest(unittest.TestCase):
                     self.assertEqual(new[key], data[key])
                 for key, value in data["tracker"].items():
                     self.assertEqual(new["tracker"][key], value)
-                for old_role, new_role in zip(data["custom_roles"], new["custom_roles"], strict=True):
+                self.assertEqual(len(data["custom_roles"]), len(new["custom_roles"]))
+                for old_role, new_role in zip(data["custom_roles"], new["custom_roles"]):
                     self.assertEqual(lib.resolve_model(new, new_role["tier"]), old_role["model"])
                     self.assertNotIn("model", new_role)
                     for key in set(old_role) - {"model"}:
