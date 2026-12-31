@@ -13,7 +13,8 @@ always run on opus.
 - For a quick experiment without a clear goal.
 - For tasks that all change the same files. They run one after another, so you
   save no time.
-- For work that must finish without you. It waits for your approval.
+- For work that must finish without you, unless you turn on autonomous mode. By
+  default it waits for your approval.
 
 ## Can it merge by itself?
 
@@ -21,6 +22,10 @@ It is told to merge only after you ask, with green checks and the required
 approvals. On GitHub, also name the method (squash, merge or rebase), unless
 your repository's rules name one. This is an instruction, not a hook rule: see
 [What the hooks cannot do](guard-hooks.md#what-the-hooks-cannot-do).
+
+In [autonomous mode](guard-hooks.md#autonomous-mode) your command is that
+request. It merges clean pull requests itself, but not into protected branches
+unless you name them.
 
 ## Does it change my other Claude Code sessions?
 

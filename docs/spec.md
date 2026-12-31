@@ -3,7 +3,8 @@
 A Claude Code plugin that coordinates one or more development tasks from a
 single session. Every role (research, plan, code, review, tests, screenshots,
 mechanics) is a subagent with its own model and effort. The human approves the
-plan before any code and reviews the pull request at the end.
+plan before any code and reviews the pull request at the end, unless the
+human turned on autonomous mode.
 
 This spec records the decisions, names and paths. Each behaviour is described
 once, in the file that carries it out:
@@ -18,6 +19,7 @@ once, in the file that carries it out:
 | Interview, settings schema, change path, custom roles | `references/setup.md` |
 | Review procedure and report format | `skills/code-review/SKILL.md` |
 | Publish, PR comments, merge | `skills/pull-request/SKILL.md` |
+| Autonomous mode | `skills/autonomous/SKILL.md` |
 | Host and tracker commands, adapter choice | `references/adapters/` |
 | Hook rules and their limits | the header of each file in `hooks/` |
 
@@ -33,12 +35,18 @@ Paths in the table are relative to `plugins/orchestrator/`; `references/` means
   lint commands come from the target repository (`AGENTS.md`, `CLAUDE.md`,
   `README`, its build and CI files), never from the plugin. Prefer no examples
   of them.
-- One mode only: subagents inside one orchestrator session. No background
+- One runtime: subagents inside one orchestrator session. No background
   sessions, no worker scripts, no external dashboards.
 - The orchestrator never edits code, never commits and never opens a PR. It
   runs only the git mechanics that touch no code.
 - No code before an explicit approval of the plan. The diff stays uncommitted
   until the review is clean. Merge only on the human's explicit request.
+- Autonomous mode replaces the approval and the merge request with one command,
+  `/orchestrator:autonomous`, that only the human types. A hook records it per
+  session; no file, agent or other session can turn it on. Protected branches
+  (the default branch, `main`, `master`, `release/*`) are merged into only when
+  the command names them with `--merge-into`. The flag is part of the command
+  and not a setting, because the orchestrator can change settings.
 - Model names in the texts are aliases only: `opus`, `sonnet`, `haiku` (no
   version numbers). The settings name tiers (`strong`, `standard`, `light`);
   `resolve_model` in `hooks/orchestrator_settings.py` is the only place where
@@ -78,7 +86,9 @@ Paths in the table are relative to `plugins/orchestrator/`; `references/` means
 The contract test counts words. The start-up set (the orchestrator skill and
 the six references it reads at start-up) and the whole instruction text (all
 files of `skills/` and `agents/`) each have a ceiling, set in
-`tests/check_contract.py`; a future `adapters/runtime-codex.md` has its own.
+`tests/check_contract.py`. A file that is read only on demand has its own
+instead: `skills/autonomous/SKILL.md`, and a future
+`adapters/runtime-codex.md`.
 A new rule therefore replaces an old one. The targets are 8,000 words for the
 start-up set and 17,500 for the whole text; the ceilings only go down.
 
@@ -103,9 +113,10 @@ such file, so run `scripts/validate.sh` locally before a push.
 .claude-plugin/marketplace.json          marketplace "subagent-orchestrator"
 .github/workflows/validate.yml           runs scripts/validate.sh, read-only
 plugins/orchestrator/
-  .claude-plugin/plugin.json             plugin "orchestrator", version 0.2.0
+  .claude-plugin/plugin.json             plugin "orchestrator", version 0.3.0
   commands/orchestrate.md                /orchestrator:orchestrate <tasks>
   commands/setup.md                      /orchestrator:setup [setting to change]
+  commands/autonomous.md                 /orchestrator:autonomous [tasks] | off
   skills/orchestrator/SKILL.md           entry skill
   skills/orchestrator/references/
     workflow.md  roles-and-models.md  briefs.md  parallel-work.md
@@ -116,11 +127,14 @@ plugins/orchestrator/
     adapters/tracker-linear.md  tracker-yandex-tracker.md  tracker-other.md
   skills/code-review/SKILL.md            read-only review and report format
   skills/pull-request/SKILL.md           host-neutral publish, comments, merge
+  skills/autonomous/SKILL.md             what changes in autonomous mode
   agents/                                one file per role, see "Agents"
   hooks/hooks.json
   hooks/subagent-guard.py                PreToolUse rules
   hooks/orchestrator-context.py          re-injects run and settings
   hooks/orchestrator_settings.py         shared settings and path code
+  hooks/autonomy-mode.py                 turns the mode on and off, holds a turn
+  hooks/autonomy-guard.py                PreToolUse rules of autonomous mode
   scripts/settings_tool.py               checks and writes settings files
 tests/check_contract.py                  the structural contract
 tests/test_*.py                          unittest for the hooks and the contract
@@ -129,7 +143,7 @@ docs/                                    this spec, user guides, README diagrams
 README.md, README.ru.md, LICENSE (MIT), .gitignore
 ```
 
-The three skills have `disable-model-invocation: true`, as do the commands:
+The four skills have `disable-model-invocation: true`, as do the commands:
 they are read by path.
 
 ## Names and paths
@@ -198,12 +212,18 @@ creates, customising, limitations and the license. `README.md` and
 
 ## Hooks
 
-Both hooks use only the Python standard library and share
+All hooks use only the Python standard library and share
 `orchestrator_settings.py`. The guard denies a known bad state with a reason
 that says how to fix it. The context hook adds the run and its settings to the
 orchestrator session, and nothing to other sessions. Both fail open on an
 unexpected error: a hook must never break a session. The rules, their order and
-what they cannot enforce are in the headers of the two hook files.
+what they cannot enforce are in the headers of the hook files.
+
+- The autonomous hooks refuse two things: ending a turn while the run has work,
+  and commands that stay with the human. Both read files and command text, not
+  the chat, so they work in any language.
+- `autonomy-guard.py` names the host CLIs, so the contract allows integration
+  names in it.
 
 - The strong-model rule covers `opus` and `fable`, as aliases or full
   `claude-*` ids, except the model of the project's `standard` tier.

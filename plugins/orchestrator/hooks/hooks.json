@@ -1,5 +1,5 @@
 {
-  "description": "Mechanical subagent economy and project settings rules for the orchestrator plugin",
+  "description": "Mechanical subagent economy, project settings and autonomous mode rules for the orchestrator plugin",
   "hooks": {
     "PreToolUse": [
       {
@@ -11,6 +11,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash|Monitor|Write|Edit|MultiEdit|NotebookEdit|ScheduleWakeup|CronCreate|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/autonomy-guard.py\"",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -19,6 +29,11 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator-context.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/autonomy-mode.py\"",
             "timeout": 10
           }
         ]
@@ -31,6 +46,22 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestrator-context.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/autonomy-mode.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/autonomy-mode.py\"",
             "timeout": 10
           }
         ]

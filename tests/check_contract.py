@@ -135,6 +135,8 @@ DECORATOR = re.compile(r"^\s*@[A-Za-z_][\w.]*(?:\(.*)?$")
 START_SET_LIMIT = 9450
 TOTAL_LIMIT = 17600
 CODEX_ADAPTER_LIMIT = 900
+# Read only when the human turns the mode on, so it has its own ceiling.
+AUTONOMOUS_LIMIT = 850
 
 # Integration names are product features, not company words: the adapters, the
 # setup reference and the settings hook module (both hold the schema enums) and
@@ -144,10 +146,13 @@ INTEGRATION = re.compile(r"gitlab|\bglab\b|yandex[ -]tracker", re.IGNORECASE)
 REFS = PLUGIN / "skills" / "orchestrator" / "references"
 ADAPTERS = REFS / "adapters"
 HOOKS = PLUGIN / "hooks"
-INTEGRATION_ALLOWED = {REFS / "setup.md", HOOKS / "orchestrator_settings.py"}
+INTEGRATION_ALLOWED = {
+    REFS / "setup.md", HOOKS / "orchestrator_settings.py", HOOKS / "autonomy-guard.py",
+}
 # This file spells out the platform words and integration names on purpose.
 # Private words and the public categories are checked here too.
 SELF = Path(__file__).resolve()
+AUTONOMOUS_SKILL = PLUGIN / "skills" / "autonomous" / "SKILL.md"
 CODEX_ADAPTER = ADAPTERS / "runtime-codex.md"
 # Read at the start of every run.
 START_SET = (PLUGIN / "skills" / "orchestrator" / "SKILL.md",) + tuple(
@@ -303,11 +308,13 @@ def check_budgets():
         fail(START_SET[0], f"start-up set has {start} words, budget {START_SET_LIMIT}")
     texts = [
         path for folder in ("skills", "agents")
-        for path in (PLUGIN / folder).rglob("*.md") if path != CODEX_ADAPTER
+        for path in (PLUGIN / folder).rglob("*.md") if path not in (CODEX_ADAPTER, AUTONOMOUS_SKILL)
     ]
     total = sum(word_count(path) for path in texts)
     if total > TOTAL_LIMIT:
         fail(PLUGIN, f"skills, references and agents have {total} words, budget {TOTAL_LIMIT}")
+    if AUTONOMOUS_SKILL.is_file() and word_count(AUTONOMOUS_SKILL) > AUTONOMOUS_LIMIT:
+        fail(AUTONOMOUS_SKILL, f"over the budget of {AUTONOMOUS_LIMIT} words")
     if CODEX_ADAPTER.is_file() and word_count(CODEX_ADAPTER) > CODEX_ADAPTER_LIMIT:
         fail(CODEX_ADAPTER, f"over the budget of {CODEX_ADAPTER_LIMIT} words")
 
