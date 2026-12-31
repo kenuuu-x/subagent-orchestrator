@@ -24,6 +24,8 @@ Keep this module and those two files in step.
 - `path_key`, `same_path`, `is_inside`: path checks that resolve symlinks and
   ignore case on case-insensitive file systems.
 - `brief_line(prompt, label)`: a standalone `<label>: <value>` line.
+- `queue_rows(run_path)`: the rows of a run file's Queue table.
+- `load_marker`, `save_marker`, `remove_marker`: the autonomous mode marker.
 """
 
 import copy
@@ -37,6 +39,7 @@ HOME_ENV = "SUBAGENT_ORCHESTRATOR_HOME"
 DEFAULT_HOME = "~/.subagent-orchestrator"
 SETTINGS_FILE = "settings.json"
 PLUGIN_PREFIX = "orchestrator:"
+SESSION_ID = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")
 
 HOME_LINE = re.compile(
     r"^[ \t]*(?:[-*][ \t]+)?Subagent orchestrator home:[ \t]*`?([^`\n]*?)`?[ \t]*$",
@@ -847,6 +850,78 @@ def active_runs(home, session_id=None):
                 run["project"] = key
                 found.append(run)
     return found
+
+
+def queue_rows(run_path):
+    """The rows of the Queue table of a run file, as dicts keyed by the
+    lowercased header. An unreadable file has no rows."""
+    try:
+        with open(run_path, encoding="utf-8", errors="ignore") as handle:
+            text = handle.read()
+    except OSError:
+        return []
+    match = re.search(r"^## Queue[ \t]*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if not match:
+        return []
+    header, rows = None, []
+    for line in match.group(1).splitlines():
+        if not line.strip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if header is None:
+            header = [c.lower() for c in cells]
+            continue
+        if set("".join(cells)) <= set("-: "):
+            continue
+        rows.append(dict(zip(header, cells)))
+    return rows
+
+
+# ---------------------------------------------------------- autonomous mode
+# A marker `<base>/autonomy/<session-id>.json` says that the human turned the
+# mode on. `<base>` is $SUBAGENT_ORCHESTRATOR_HOME, else the default home: it
+# does not follow a project's home line, so every working directory finds it.
+# Only `autonomy-mode.py` writes it; `autonomy-guard.py` denies tool calls
+# that would.
+
+
+def marker_dir():
+    return os.path.join(find_home(None), "autonomy")
+
+
+def _marker_path(session_id):
+    if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
+        return None
+    return os.path.join(marker_dir(), session_id + ".json")
+
+
+def load_marker(session_id):
+    """The marker of the session, or None when the mode is off."""
+    path = _marker_path(session_id)
+    if not path:
+        return None
+    data, error = _parse(path)
+    return data if not error and isinstance(data, dict) else None
+
+
+def save_marker(session_id, data):
+    path = _marker_path(session_id)
+    if not path:
+        return False
+    os.makedirs(marker_dir(), exist_ok=True)
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    os.replace(temporary, path)
+    return True
+
+
+def remove_marker(session_id):
+    path = _marker_path(session_id)
+    if not path or not os.path.exists(path):
+        return False
+    os.remove(path)
+    return True
 
 
 def brief_line(prompt, label):

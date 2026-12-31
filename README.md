@@ -42,11 +42,36 @@ Run `/reload-plugins`, then start in your repository:
 A task is plain text, a GitHub issue number such as `#42`, or a tracker key such
 as `ABC-123`. The first run asks five short setup questions.
 
+## Autonomous mode
+
+To let a run go on without you, type:
+
+```
+/orchestrator:autonomous #12 #13
+```
+
+The orchestrator then approves plans itself, takes a default instead of asking
+and writes it to `open-questions.md`, and merges pull requests that passed the
+review and the checks. Risky changes, such as sign-in, payments or migrations,
+get two reviews and a "Needs your check" note.
+
+It does not merge into `main`, `master`, `release/*` or your default branch: it
+collects the work in an `autonomous/...` branch and leaves the last merge to
+you. To allow a branch, name it right after the command:
+
+```
+/orchestrator:autonomous --merge-into main #12
+```
+
+`/orchestrator:autonomous off` turns the mode off. It works only in the session
+where you typed it. For a run without permission prompts, choose the permission
+mode of Claude Code yourself; the plugin does not change it.
+
 ## Roles
 
 | Who | What they do |
 |---|---|
-| **You** | Approve plans, review pull requests, ask for the merge |
+| **You** | Approve plans, review pull requests, ask for the merge (autonomous mode: see above) |
 | **Orchestrator** | Talks to you and starts the other agents |
 | **Scout** | Finds the relevant code |
 | **Planner** | Writes the plan |

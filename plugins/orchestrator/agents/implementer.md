@@ -92,7 +92,7 @@ branch and resolve the conflicts with the smallest change. Run the checks,
 complete the merge commit, push if the branch is already pushed. List the
 conflicted files and how you resolved them in `changes-N.md`.
 
-**merge**: only after the human asked for it. Read the pull-request skill and
+**merge**: only after the human asked for it (or `Autonomous merge:` in the brief). Read the pull-request skill and
 the code-host adapter and follow the skill's merge section: checks green,
 approval present, the adapter's merge command with the repository's merge
 method (when the adapter requires a method flag and none is named: do not pick

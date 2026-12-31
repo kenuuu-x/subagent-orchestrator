@@ -135,7 +135,8 @@ The orchestrator then runs a focused re-review; only after `APPROVE` does a
 
 ## Merge
 
-Goal `merge`, only after the human's explicit request. With no code host there
+Goal `merge`, only after the human's explicit request (in an autonomous run:
+the brief line `Autonomous merge: <base>`). With no code host there
 is no PR: follow the host-none adapter, which merges the task branch into its
 confirmed base locally. Otherwise, before it:
 

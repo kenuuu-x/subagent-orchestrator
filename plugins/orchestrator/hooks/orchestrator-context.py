@@ -13,8 +13,8 @@ an orchestrator run into the context.
   the code host, the tracker, the run file, the active task directories and
   "re-read the run file and each state.md".
 - Bootstrap: a prompt that starts with `/orchestrator:orchestrate` (or the
-  short `/orchestrate`) also gets the session id and "record it in the
-  Sessions line of the run file".
+  short `/orchestrate`, or `/orchestrator:autonomous` unless it is `off`) also
+  gets the session id and "record it in the Sessions line of the run file".
 - Every value from the settings or the run file is quoted data: control
   characters and whitespace collapsed to one space, length capped.
 
@@ -40,7 +40,9 @@ try:
 except Exception:  # fail open: no module, no context
     settings_lib = None
 
-COMMAND = re.compile(r"^/(?:orchestrator:)?orchestrate(?![\w-])")
+COMMAND = re.compile(
+    r"^/(?:(?:orchestrator:)?orchestrate(?![\w-])|orchestrator:autonomous(?![\w-])(?!\s+(?i:off)\b))"
+)
 NAME_LIMIT = 60
 PATH_LIMIT = 200
 LIST_LIMIT = 300
@@ -95,25 +97,8 @@ def tracker_summary(tracker):
 
 def active_tasks(run_path):
     """Task directories of the run file's Queue rows whose phase is not done."""
-    try:
-        with open(run_path, encoding="utf-8", errors="ignore") as handle:
-            text = handle.read()
-    except OSError:
-        return []
-    match = re.search(r"^## Queue[ \t]*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
-    if not match:
-        return []
-    header, tasks = None, []
-    for line in match.group(1).splitlines():
-        if not line.strip().startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if header is None:
-            header = [c.lower() for c in cells]
-            continue
-        if set("".join(cells)) <= set("-: "):
-            continue
-        row = dict(zip(header, cells))
+    tasks = []
+    for row in settings_lib.queue_rows(run_path):
         path = row.get("task directory", "").strip("`")
         if path.startswith("/") and row.get("phase", "").lower() != "done":
             tasks.append(path)

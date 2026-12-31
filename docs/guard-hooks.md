@@ -1,7 +1,8 @@
 # Guard hooks
 
-The plugin has two local Python scripts that Claude Code runs as hooks. They use
-only the Python standard library and make no network calls.
+The plugin has local Python scripts that Claude Code runs as hooks. They use
+only the Python standard library. One of them, the autonomous guard, asks
+`gh` or `glab` for the target of a merge; the others make no network calls.
 
 ## The guard
 
@@ -75,15 +76,35 @@ session that is listed in an active run, and when you start the orchestrator.
 
 Values from your files are added as short quoted data, one line each.
 
+## Autonomous mode
+
+[`autonomy-mode.py`](../plugins/orchestrator/hooks/autonomy-mode.py) turns the
+mode on when you type `/orchestrator:autonomous`, and off with `off` or with
+`/orchestrator:orchestrate`. While the mode is on:
+
+- The orchestrator cannot end its turn while the run has unfinished tasks. It may
+  stop after it writes the reason into the run file. The hook gives up after
+  three refusals in an hour.
+- [`autonomy-guard.py`](../plugins/orchestrator/hooks/autonomy-guard.py)
+  refuses force pushes, direct pushes to protected branches, merges into them
+  that you did not allow, deleting remote branches or repositories, and merges,
+  deletions, branch writes and protection changes through the host's API.
+
+In every session the guard also refuses Claude's attempts to turn the mode on:
+writing its marker file, starting `claude` with the command or scheduling it.
+
+The guard reads the text of a command. A script, another program or an unusual
+spelling gets past it, so keep the branch protection of your code host on.
+
 ## What the hooks cannot do
 
-- **They do not check shell commands.** A settings file changed through the
-  shell is not noticed, and a subagent that runs the settings tool is not
+- **The settings rules do not check shell commands.** A settings file changed
+  through the shell is not noticed, and a subagent that runs the settings tool is not
   stopped. The same is true for a read-only role that writes through the shell.
   The reviewer has no edit tools, but it does have a shell.
 - **They do not enforce the workflow.** Plan approval, review before commit,
   the limit of three implementers and "merge only when asked" are instructions
-  to the model.
+  to the model. Only autonomous mode adds the checks above.
 - **They do not see the real model.** They check the model that was requested.
 - **They miss writers started in the same message.** The check sees only
   subagents that already exist. The orchestrator is told to start one writer
